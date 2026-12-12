@@ -147,6 +147,14 @@ interface OrderDao {
     @Query("SELECT COUNT(*) FROM orders WHERE shopId = :shopId AND businessDate = :date AND status = 'paid'")
     suspend fun orderCountOn(shopId: String, date: String): Int
 
+    @Query(
+        "SELECT l.productNameSnapshot AS name, SUM(l.quantity) AS qty FROM order_line l " +
+            "JOIN orders o ON o.id = l.orderId " +
+            "WHERE o.shopId = :shopId AND o.businessDate = :date AND o.status = 'paid' " +
+            "GROUP BY l.productNameSnapshot ORDER BY qty DESC LIMIT 1",
+    )
+    suspend fun topProductOn(shopId: String, date: String): TopProductRow?
+
     @Query("SELECT deviceId, COALESCE(SUM(totalVnd),0) AS revenue, COUNT(*) AS cnt FROM orders WHERE shopId = :shopId AND businessDate = :date AND status = 'paid' GROUP BY deviceId")
     suspend fun revenueByDevice(shopId: String, date: String): List<DeviceRevenueRow>
 
@@ -167,6 +175,8 @@ interface OrderDao {
 }
 
 data class DeviceRevenueRow(val deviceId: String, val revenue: Long, val cnt: Int)
+
+data class TopProductRow(val name: String, val qty: Long)
 
 @Dao
 interface CancellationDao {

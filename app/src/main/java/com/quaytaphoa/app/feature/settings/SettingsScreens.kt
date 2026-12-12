@@ -11,7 +11,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -545,6 +547,44 @@ fun PrinterSearchScreen(
         Spacer(Modifier.height(Space.xl))
         Text("Máy in mạng LAN", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(Space.sm))
+        Text(
+            "Máy in mạng tự quảng bá trên Wi-Fi sẽ hiện ở đây. Giả lập trên máy tính thường không quảng bá — nhập IP tay ở dưới.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Space.sm))
+        val lanPrinters = rememberLanPrinters()
+        if (lanPrinters.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+                Spacer(Modifier.width(Space.md))
+                Text(
+                    "Đang tìm máy in mạng…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(Space.sm))
+        } else {
+            lanPrinters.forEach { printer ->
+                Card(
+                    onClick = { onSelect(printer) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(Modifier.padding(Space.lg)) {
+                        Text(printer.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Mạng LAN · ${printer.address}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.sm))
+        }
         var lanAddress by remember { mutableStateOf("") }
         QthTextField("Địa chỉ IP máy in (cổng 9100)", lanAddress, { lanAddress = it }, placeholder = "Ví dụ: 192.168.1.50")
         Spacer(Modifier.height(Space.sm))
@@ -587,6 +627,92 @@ fun PrinterSearchScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) { Text("Thêm giả lập máy in") }
+    }
+}
+
+/**
+ * Tìm máy in mạng qua NSD (Bonjour): _pdl-datastream (RAW 9100), _ipp, _printer.
+ * Trả danh sách máy in đã phân giải được host; dừng quét khi rời màn hình.
+ */
+@Composable
+private fun rememberLanPrinters(): List<DiscoveredPrinter> {
+    val context = LocalContext.current
+    var printers by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
+    DisposableEffect(context) {
+        val nsdManager = context.getSystemService(android.net.nsd.NsdManager::class.java)
+        val listeners = mutableListOf<android.net.nsd.NsdManager.DiscoveryListener>()
+        if (nsdManager != null) {
+            val resolveListener = object : android.net.nsd.NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: android.net.nsd.NsdServiceInfo, errorCode: Int) = Unit
+                override fun onServiceResolved(serviceInfo: android.net.nsd.NsdServiceInfo) {
+                    val host = serviceInfo.host?.hostAddress ?: return
+                    val printer = DiscoveredPrinter(
+                        name = serviceInfo.serviceName ?: "Máy in mạng",
+                        address = "$host:9100",
+                        transport = PrinterTransport.LAN,
+                        bonded = false,
+                    )
+                    printers = (printers + printer).distinctBy { it.address }
+                }
+            }
+            listOf("_pdl-datastream._tcp", "_ipp._tcp", "_printer._tcp").forEach { type ->
+                val listener = object : android.net.nsd.NsdManager.DiscoveryListener {
+                    override fun onDiscoveryStarted(serviceType: String) = Unit
+                    override fun onDiscoveryStopped(serviceType: String) = Unit
+                    override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                    override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                    override fun onServiceLost(serviceInfo: android.net.nsd.NsdServiceInfo) = Unit
+                    override fun onServiceFound(serviceInfo: android.net.nsd.NsdServiceInfo) {
+                        try {
+                            nsdManager.resolveService(serviceInfo, resolveListener)
+                        } catch (e: Exception) {
+                            // Dịch vụ biến mất giữa chừng: bỏ qua, lần quét sau sẽ thấy lại.
+                        }
+                    }
+                }
+                listeners += listener
+                try {
+                    nsdManager.discoverServices(type, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, listener)
+                } catch (e: Exception) {
+                    // NSD không khả dụng trên thiết bị này: vẫn còn nhập IP tay.
+                }
+            }
+        }
+        onDispose {
+            listeners.forEach { listener ->
+                try {
+                    nsdManager?.stopServiceDiscovery(listener)
+                } catch (e: Exception) {
+                    // Đã dừng trước đó.
+                }
+            }
+        }
+    }
+    return printers
+}
+
+/** Banner kết quả in thử: cùng bề rộng với nút In thử để hai khối thẳng hàng, cân đối. */
+@Composable
+private fun PrintResultBanner(success: Boolean, message: String) {
+    val color = if (success) LocalQthTokens.current.success else MaterialTheme.colorScheme.error
+    Surface(
+        color = color.copy(alpha = 0.10f),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(Space.md),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = if (success) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(Space.sm))
+            Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        }
     }
 }
 
@@ -710,26 +836,21 @@ fun PrinterConfigScreen(
             }
             testOutcome is PrintOutcome.Sent -> {
                 Spacer(Modifier.height(Space.md))
-                Text("Đã gửi bản in thử. Kiểm tra giấy: chữ tiếng Việt có dấu phải rõ, không vỡ.", color = LocalQthTokens.current.success)
+                PrintResultBanner(
+                    success = true,
+                    message = "Đã gửi bản in thử. Kiểm tra giấy: chữ tiếng Việt có dấu phải rõ, không vỡ.",
+                )
             }
             testOutcome is PrintOutcome.Unknown -> {
                 Spacer(Modifier.height(Space.md))
-                SectionCard(Modifier.fillMaxWidth()) {
-                    Text("Chưa rõ kết quả in thử", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                    Text(
-                        "Kiểm tra giấy đã ra chưa. Nếu máy hết giấy hoặc kẹt giấy, nạp giấy rồi in thử lại. Ứng dụng không tự gửi lại.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                PrintResultBanner(
+                    success = false,
+                    message = "Chưa rõ kết quả in thử. Kiểm tra giấy đã ra chưa; nếu hết giấy hoặc kẹt giấy, nạp giấy rồi in thử lại. Ứng dụng không tự gửi lại.",
+                )
             }
             testOutcome is PrintOutcome.Failed -> {
                 Spacer(Modifier.height(Space.md))
-                Text("In thử thất bại: ${testOutcome.message}", color = MaterialTheme.colorScheme.error)
-                Text(
-                    "Kiểm tra máy in đã bật, còn giấy, và ở gần điện thoại.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                PrintResultBanner(success = false, message = testOutcome.message)
             }
         }
 

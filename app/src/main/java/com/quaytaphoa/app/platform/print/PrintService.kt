@@ -255,11 +255,29 @@ class PrintService(
             val confirmed = transport.send(profile.address, bytes)
             if (confirmed) PrintOutcome.Sent else PrintOutcome.Unknown
         } catch (e: SecurityException) {
-            PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth")
+            PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth. Hãy cấp quyền Bluetooth cho app trong Cài đặt.")
+        } catch (e: java.net.ConnectException) {
+            PrintOutcome.Failed(
+                "PRINTER_CONNECTION_FAILED",
+                if (profile.transport == PrinterTransport.LAN) {
+                    "Không kết nối được tới ${profile.address}. Kiểm tra máy in/giả lập đã mở và điện thoại cùng mạng Wi-Fi."
+                } else {
+                    "Không kết nối được máy in Bluetooth. Hãy bật máy in, đưa lại gần và thử lại."
+                },
+            )
+        } catch (e: java.net.SocketTimeoutException) {
+            PrintOutcome.Failed(
+                "PRINTER_TIMEOUT",
+                if (profile.transport == PrinterTransport.LAN) {
+                    "Máy in không phản hồi. Kiểm tra IP/cổng ${profile.address} và máy giả lập hoặc máy in LAN đã mở."
+                } else {
+                    "Máy in Bluetooth không phản hồi. Hãy kiểm tra máy in đã bật, còn giấy và ở gần điện thoại."
+                },
+            )
         } catch (e: IOException) {
-            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không kết nối được máy in")
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không kết nối được máy in. Kiểm tra máy in đã bật và còn giấy.")
         } catch (e: Exception) {
-            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định")
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định. Hãy thử in lại.")
         }
     }
 

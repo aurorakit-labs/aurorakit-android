@@ -124,9 +124,34 @@ fun OrderDetailScreen(
         Text("Chi tiết đơn", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.md))
         SectionCard(Modifier.fillMaxWidth()) {
-            Text(order.displayOrderCode, style = MaterialTheme.typography.titleMedium)
-            Text(receipt.dateTimeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(receipt.counterName ?: "Quầy ${order.counterCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(shop.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            shop.address?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            shop.phone?.takeIf { it.isNotBlank() }?.let {
+                Text("Điện thoại: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            Spacer(Modifier.height(Space.md))
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(Space.md)) {
+                    Text("MÃ ĐƠN", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        order.displayOrderCode,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${receipt.dateTimeText} · ${receipt.counterName ?: "Quầy ${order.counterCode}"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(Space.md))
             Row { Text("Khách hàng", Modifier.weight(1f)); Text(order.customerName ?: "Khách lẻ") }
             order.customerPhone?.takeIf { it.isNotEmpty() }?.let {
                 Row { Text("SĐT khách", Modifier.weight(1f)); Text(it) }
@@ -240,12 +265,19 @@ fun OrderDetailScreen(
             ) { Text("Chia sẻ") }
         }
         if (isOwner && order.status == OrderStatus.PAID) {
-            Spacer(Modifier.height(Space.md))
-            OutlinedButton(
+            // Hủy đơn là thao tác nhạy cảm: để kín đáo ở cuối màn, không chiếm chỗ như nút chính.
+            Spacer(Modifier.height(Space.lg))
+            HorizontalDivider()
+            TextButton(
                 onClick = { showCancel = true },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Hủy đơn này") }
+            Text(
+                "Đơn đã thanh toán chỉ nên hủy khi đã hoàn tiền cho khách. Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else if (!isOwner && order.status == OrderStatus.PAID) {
             Spacer(Modifier.height(Space.md))
             Text(
@@ -257,26 +289,51 @@ fun OrderDetailScreen(
     }
 
     if (showCancel) {
+        val reasons = listOf("Khách đổi ý", "Nhập sai hàng", "Sai giá", "Khách trả hàng", "Lý do khác")
+        var selectedReason by remember { mutableStateOf(reasons.first()) }
+        var refunded by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCancel = false },
             title = { Text("Hủy đơn ${order.displayOrderCode}?") },
             text = {
-                Column {
-                    Text("Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.")
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row { Text("Số tiền cần hoàn", Modifier.weight(1f)); MoneyText(order.totalVnd) }
+                    Row { Text("Hình thức đã nhận", Modifier.weight(1f)); Text(order.paymentMethod.displayName) }
                     Spacer(Modifier.height(Space.md))
-                    QthTextField("Lý do hủy", cancelReason, { cancelReason = it; cancelError = null }, errorText = cancelError)
+                    Text("Lý do hủy", style = MaterialTheme.typography.titleSmall)
+                    reasons.forEach { reason ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            RadioButton(selected = selectedReason == reason, onClick = { selectedReason = reason })
+                            Text(reason, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    QthTextField("Ghi chú thêm (không bắt buộc)", cancelReason, { cancelReason = it; cancelError = null }, errorText = cancelError)
+                    Spacer(Modifier.height(Space.sm))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = refunded, onCheckedChange = { refunded = it }, modifier = Modifier.size(48.dp))
+                        Text(
+                            "Đã hoàn ${Money.format(order.totalVnd)} cho khách",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text(
+                        "Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (cancelReason.trim().isEmpty()) {
-                            cancelError = "Hãy nhập lý do hủy"
-                            return@TextButton
-                        }
                         cancelling = true
+                        val note = cancelReason.trim()
+                        val fullReason = if (note.isEmpty()) selectedReason else "$selectedReason — $note"
                         scope.launch {
-                            when (val result = onCancel(cancelReason.trim())) {
+                            when (val result = onCancel(fullReason)) {
                                 is DomainResult.Ok -> {
                                     showCancel = false
                                     onCancelled()
@@ -288,8 +345,8 @@ fun OrderDetailScreen(
                             }
                         }
                     },
-                    enabled = !cancelling,
-                ) { Text("Hủy đơn", color = MaterialTheme.colorScheme.error) }
+                    enabled = !cancelling && refunded,
+                ) { Text("Xác nhận hủy đơn", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { showCancel = false }) { Text("Giữ đơn") } },
         )

@@ -71,7 +71,9 @@ fun QtyStepper(
     modifier: Modifier = Modifier,
     productName: String = "",
 ) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+    // Chiều rộng cố định để nút tăng/giảm thẳng hàng giữa các dòng,
+    // không lệch theo độ dài số tiền của từng sản phẩm.
+    Row(modifier = modifier.width(132.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(
             onClick = onMinus,
             modifier = Modifier.size(48.dp).semantics { contentDescription = "Giảm số lượng $productName" },
@@ -79,7 +81,8 @@ fun QtyStepper(
         Text(
             text = quantity.toString(),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.widthIn(min = 32.dp).semantics { contentDescription = "Số lượng $quantity" },
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.width(36.dp).semantics { contentDescription = "Số lượng $quantity" },
         )
         IconButton(
             onClick = onPlus,
