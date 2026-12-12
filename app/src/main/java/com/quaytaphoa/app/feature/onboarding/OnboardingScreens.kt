@@ -1,0 +1,124 @@
+package com.quaytaphoa.app.feature.onboarding
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import com.quaytaphoa.app.designsystem.dismissKeyboardOnTap
+import com.quaytaphoa.app.designsystem.PrimaryButton
+import com.quaytaphoa.app.designsystem.QthTextField
+import com.quaytaphoa.app.designsystem.Space
+import com.quaytaphoa.app.domain.DomainResult
+import com.quaytaphoa.app.domain.Role
+import kotlinx.coroutines.launch
+
+/** S01 — Chào mừng. */
+@Composable
+fun WelcomeScreen(
+    onCreateShop: () -> Unit,
+    onJoinShop: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.xl),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Quầy Tạp Hóa", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(Space.md))
+        Text(
+            "Tính tiền tại quầy, bán được cả khi mất Internet. Quét mã, lưu đơn và xem phiếu ngay trên điện thoại.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Spacer(Modifier.height(Space.xxl))
+        PrimaryButton("Tạo cửa hàng của tôi", onCreateShop, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(Space.md))
+        OutlinedButton(
+            onClick = onJoinShop,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) { Text("Tham gia quầy của chủ cửa hàng") }
+        Spacer(Modifier.height(Space.lg))
+        Text(
+            "Nhân viên tham gia quầy không cần mua Pro.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** S02 — Tạo cửa hàng. */
+@Composable
+fun CreateShopScreen(
+    onCreate: suspend (String, Boolean) -> DomainResult<*>,
+    onCreated: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
+    var name by remember { mutableStateOf("") }
+    var useDemo by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.xl),
+    ) {
+        Text("Tạo cửa hàng", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "Tên cửa hàng sẽ hiện trên phiếu bán hàng. Bạn đổi được sau trong Cài đặt.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Space.xl))
+        QthTextField(
+            label = "Tên cửa hàng",
+            value = name,
+            onValueChange = { name = it; error = null },
+            errorText = error,
+            placeholder = "Ví dụ: Tạp hóa Minh Anh",
+        )
+        Spacer(Modifier.height(Space.lg))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = useDemo, onCheckedChange = { useDemo = it }, modifier = Modifier.size(48.dp))
+            Column {
+                Text("Thêm dữ liệu mẫu để dùng thử", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Mì Hảo Hảo, Coca-Cola, Oreo — xóa hoặc sửa được sau.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(Space.xxl))
+        PrimaryButton(
+            text = if (saving) "Đang tạo…" else "Tạo cửa hàng",
+            onClick = {
+                if (name.trim().isEmpty()) {
+                    error = "Hãy nhập tên cửa hàng"
+                    return@PrimaryButton
+                }
+                saving = true
+                scope.launch {
+                    when (val result = onCreate(name.trim(), useDemo)) {
+                        is DomainResult.Ok -> onCreated()
+                        is DomainResult.Err -> {
+                            error = result.error.messageVi
+                            saving = false
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !saving,
+        )
+        if (onBack != null) {
+            Spacer(Modifier.height(Space.md))
+            TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Quay lại")
+            }
+        }
+    }
+}
