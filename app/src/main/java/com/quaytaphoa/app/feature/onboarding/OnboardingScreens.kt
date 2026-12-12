@@ -63,6 +63,7 @@ fun CreateShopScreen(
     var useDemo by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var showProLimitDialog by remember { mutableStateOf(proLimitReached) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -86,6 +87,12 @@ fun CreateShopScreen(
                     Spacer(Modifier.height(Space.sm))
                     OutlinedButton(onClick = onOpenPro, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text("Xem gói Pro")
+                    }
+                }
+                if (onBack != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Vào cửa hàng hiện tại")
                     }
                 }
             }
@@ -118,19 +125,27 @@ fun CreateShopScreen(
                     error = "Hãy nhập tên cửa hàng"
                     return@PrimaryButton
                 }
+                if (proLimitReached) {
+                    showProLimitDialog = true
+                    return@PrimaryButton
+                }
                 saving = true
                 scope.launch {
                     when (val result = onCreate(name.trim(), useDemo)) {
                         is DomainResult.Ok -> onCreated()
                         is DomainResult.Err -> {
-                            error = result.error.messageVi
+                            if (result.error == com.quaytaphoa.app.domain.DomainError.PRO_REQUIRED) {
+                                showProLimitDialog = true
+                            } else {
+                                error = result.error.messageVi
+                            }
                             saving = false
                         }
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !saving && !proLimitReached,
+            enabled = !saving,
         )
         if (onBack != null) {
             Spacer(Modifier.height(Space.md))
@@ -138,5 +153,34 @@ fun CreateShopScreen(
                 Text("Quay lại")
             }
         }
+    }
+
+    if (showProLimitDialog) {
+        AlertDialog(
+            onDismissRequest = { showProLimitDialog = false },
+            title = { Text("Cần gói Pro để thêm cửa hàng") },
+            text = {
+                Text("Bản miễn phí dùng 1 cửa hàng và bạn đang có một cửa hàng. Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp.")
+            },
+            confirmButton = {
+                if (onOpenPro != null) {
+                    TextButton(onClick = {
+                        showProLimitDialog = false
+                        onOpenPro()
+                    }) { Text("Xem gói Pro") }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (onBack != null) {
+                        TextButton(onClick = {
+                            showProLimitDialog = false
+                            onBack()
+                        }) { Text("Vào cửa hàng hiện tại") }
+                    }
+                    TextButton(onClick = { showProLimitDialog = false }) { Text("Đóng") }
+                }
+            },
+        )
     }
 }
