@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.quaytaphoa.app.designsystem.dismissKeyboardOnTap
 import com.quaytaphoa.app.designsystem.PrimaryButton
 import com.quaytaphoa.app.designsystem.QthTextField
+import com.quaytaphoa.app.designsystem.SectionCard
 import com.quaytaphoa.app.designsystem.Space
 import com.quaytaphoa.app.domain.DomainResult
 import com.quaytaphoa.app.domain.Role
@@ -55,11 +56,15 @@ fun CreateShopScreen(
     onCreate: suspend (String, Boolean) -> DomainResult<*>,
     onCreated: () -> Unit,
     onBack: (() -> Unit)? = null,
+    proLimitReached: Boolean = false,
+    onOpenPro: (() -> Unit)? = null,
 ) {
     var name by remember { mutableStateOf("") }
     var useDemo by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var showProLimitDialog by remember { mutableStateOf(proLimitReached) }
+    var createErrorDialog by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -72,6 +77,27 @@ fun CreateShopScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (proLimitReached) {
+            Spacer(Modifier.height(Space.md))
+            SectionCard(Modifier.fillMaxWidth()) {
+                Text(
+                    "Bạn đang dùng bản miễn phí với 1 cửa hàng. Thêm cửa hàng nữa cần gói Pro Lifetime.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (onOpenPro != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(onClick = onOpenPro, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Xem gói Pro")
+                    }
+                }
+                if (onBack != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Vào cửa hàng hiện tại")
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(Space.xl))
         QthTextField(
             label = "Tên cửa hàng",
@@ -100,12 +126,21 @@ fun CreateShopScreen(
                     error = "Hãy nhập tên cửa hàng"
                     return@PrimaryButton
                 }
+                if (proLimitReached) {
+                    showProLimitDialog = true
+                    return@PrimaryButton
+                }
                 saving = true
                 scope.launch {
                     when (val result = onCreate(name.trim(), useDemo)) {
                         is DomainResult.Ok -> onCreated()
                         is DomainResult.Err -> {
-                            error = result.error.messageVi
+                            if (result.error == com.quaytaphoa.app.domain.DomainError.PRO_REQUIRED) {
+                                showProLimitDialog = true
+                            } else {
+                                error = result.error.messageVi
+                                createErrorDialog = result.error.messageVi
+                            }
                             saving = false
                         }
                     }
@@ -120,5 +155,45 @@ fun CreateShopScreen(
                 Text("Quay lại")
             }
         }
+    }
+
+    createErrorDialog?.let { message ->
+        AlertDialog(
+            onDismissRequest = { createErrorDialog = null },
+            title = { Text("Không tạo được cửa hàng") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { createErrorDialog = null }) { Text("Đã hiểu") }
+            },
+        )
+    }
+
+    if (showProLimitDialog) {
+        AlertDialog(
+            onDismissRequest = { showProLimitDialog = false },
+            title = { Text("Cần gói Pro để thêm cửa hàng") },
+            text = {
+                Text("Bản miễn phí dùng 1 cửa hàng và bạn đang có một cửa hàng. Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp.")
+            },
+            confirmButton = {
+                if (onOpenPro != null) {
+                    TextButton(onClick = {
+                        showProLimitDialog = false
+                        onOpenPro()
+                    }) { Text("Xem gói Pro") }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (onBack != null) {
+                        TextButton(onClick = {
+                            showProLimitDialog = false
+                            onBack()
+                        }) { Text("Vào cửa hàng hiện tại") }
+                    }
+                    TextButton(onClick = { showProLimitDialog = false }) { Text("Đóng") }
+                }
+            },
+        )
     }
 }
