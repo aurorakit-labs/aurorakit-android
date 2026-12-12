@@ -64,6 +64,7 @@ fun CreateShopScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var showProLimitDialog by remember { mutableStateOf(proLimitReached) }
+    var createErrorDialog by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -138,6 +139,7 @@ fun CreateShopScreen(
                                 showProLimitDialog = true
                             } else {
                                 error = result.error.messageVi
+                                createErrorDialog = result.error.messageVi
                             }
                             saving = false
                         }
@@ -153,6 +155,17 @@ fun CreateShopScreen(
                 Text("Quay lại")
             }
         }
+    }
+
+    createErrorDialog?.let { message ->
+        AlertDialog(
+            onDismissRequest = { createErrorDialog = null },
+            title = { Text("Không tạo được cửa hàng") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { createErrorDialog = null }) { Text("Đã hiểu") }
+            },
+        )
     }
 
     if (showProLimitDialog) {

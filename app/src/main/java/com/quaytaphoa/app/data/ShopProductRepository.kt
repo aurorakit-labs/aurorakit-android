@@ -16,11 +16,16 @@ class ShopRepository(private val db: AppDatabase) {
     suspend fun createShop(name: String, timezone: String = DEFAULT_TIMEZONE, isPro: Boolean): DomainResult<Shop> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return DomainResult.Err(DomainError.INVALID_NAME)
-        if (!isPro && db.shopDao().count() >= 1) return DomainResult.Err(DomainError.PRO_REQUIRED)
-        val now = System.currentTimeMillis()
-        val shop = ShopEntity(UUID.randomUUID().toString(), trimmed, timezone, 1, now, now)
-        db.shopDao().upsert(shop)
-        return DomainResult.Ok(shop.toDomain())
+        return try {
+            if (!isPro && db.shopDao().count() >= 1) return DomainResult.Err(DomainError.PRO_REQUIRED)
+            val now = System.currentTimeMillis()
+            val shop = ShopEntity(UUID.randomUUID().toString(), trimmed, timezone, 1, now, now)
+            db.shopDao().upsert(shop)
+            DomainResult.Ok(shop.toDomain())
+        } catch (e: Exception) {
+            android.util.Log.e("QuayTapHoa", "createShop failed", e)
+            DomainResult.Err(DomainError.STORAGE_ERROR)
+        }
     }
 
     suspend fun renameShop(id: String, name: String): DomainResult<Unit> {

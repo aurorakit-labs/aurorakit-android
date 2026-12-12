@@ -21,6 +21,7 @@ enum class DomainError(val code: String, val messageVi: String) {
     PAYMENT_ACCOUNT_MISSING("PAYMENT_ACCOUNT_MISSING", "Chưa cấu hình tài khoản nhận VietQR. Chủ quầy vào Cài đặt → Thanh toán VietQR để thêm tài khoản."),
     PAYMENT_ACCOUNT_INVALID("PAYMENT_ACCOUNT_INVALID", "Tài khoản nhận VietQR chưa đúng. Kiểm tra ngân hàng, số tài khoản và tên chủ tài khoản."),
     CUSTOMER_INFO_INVALID("CUSTOMER_INFO_INVALID", "Số điện thoại khách chưa đúng định dạng."),
+    STORAGE_ERROR("STORAGE_ERROR", "Không lưu được dữ liệu trên máy. Hãy thử lại; nếu vẫn lỗi, chụp màn hình này gửi hỗ trợ."),
 }
 
 sealed class DomainResult<out T> {
