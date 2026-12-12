@@ -18,6 +18,9 @@ enum class DomainError(val code: String, val messageVi: String) {
     ORDER_NOT_FOUND("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng"),
     ALREADY_CANCELLED("ALREADY_CANCELLED", "Đơn hàng đã bị hủy trước đó"),
     SHOP_NOT_FOUND("SHOP_NOT_FOUND", "Không tìm thấy cửa hàng"),
+    PAYMENT_ACCOUNT_MISSING("PAYMENT_ACCOUNT_MISSING", "Chưa cấu hình tài khoản nhận VietQR. Chủ quầy vào Cài đặt → Thanh toán VietQR để thêm tài khoản."),
+    PAYMENT_ACCOUNT_INVALID("PAYMENT_ACCOUNT_INVALID", "Tài khoản nhận VietQR chưa đúng. Kiểm tra ngân hàng, số tài khoản và tên chủ tài khoản."),
+    CUSTOMER_INFO_INVALID("CUSTOMER_INFO_INVALID", "Số điện thoại khách chưa đúng định dạng."),
 }
 
 sealed class DomainResult<out T> {

@@ -1,5 +1,6 @@
 package com.quaytaphoa.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -13,6 +14,8 @@ data class ShopEntity(
     val catalogRevision: Long,
     val createdAtUtc: Long,
     val updatedAtUtc: Long,
+    val address: String? = null,
+    val phone: String? = null,
 )
 
 @Entity(
@@ -54,6 +57,11 @@ data class CartEntity(
     val deviceId: String,
     val checkoutAttemptId: String?,
     val updatedAtUtc: Long,
+    /** Mã đơn giữ trước để hiển thị/in VietQR; giỏ đổi thì xóa, số đã cấp không tái sử dụng. */
+    val reservedOrderCode: String? = null,
+    val reservedCounterCode: String? = null,
+    val reservedDailySequence: Long? = null,
+    val reservedBusinessDate: String? = null,
 )
 
 @Entity(
@@ -77,6 +85,8 @@ data class CartLineEntity(
     indices = [
         Index(value = ["shopId", "businessDate", "status"]),
         Index(value = ["checkoutAttemptId"], unique = true),
+        Index(value = ["shopId", "orderCode"], unique = true),
+        Index(value = ["shopId", "deviceId", "businessDate", "dailySequence"], unique = true),
         Index("shopId"),
     ],
 )
@@ -89,13 +99,24 @@ data class OrderEntity(
     val subtotalVnd: Long,
     val discountVnd: Long,
     val totalVnd: Long,
-    val paymentMethod: String, // cash | transfer
+    val paymentMethod: String, // cash | transfer | vietqr
     val cashReceivedVnd: Long?,
     val changeVnd: Long?,
     val checkoutAttemptId: String,
     val createdAtUtc: Long,
     val businessDate: String,
     val syncState: String, // LOCAL_ONLY | PENDING_SEND | ACKED
+    @ColumnInfo(defaultValue = "''") val orderCode: String = "",
+    @ColumnInfo(defaultValue = "'Q01'") val counterCode: String = "Q01",
+    @ColumnInfo(defaultValue = "0") val dailySequence: Long = 0,
+    val customerName: String? = null,
+    val customerPhone: String? = null,
+    val customerNote: String? = null,
+    val paymentReference: String? = null,
+    val vietQrPayload: String? = null,
+    val paymentBankName: String? = null,
+    val paymentAccountName: String? = null,
+    val paymentAccountLast4: String? = null,
 )
 
 @Entity(
@@ -138,6 +159,7 @@ data class DeviceEntity(
     val pairedAtUtc: Long,
     val revokedAtUtc: Long?,
     val lastSeenAtUtc: Long,
+    val counterCode: String? = null,
 )
 
 @Entity(tableName = "outbox", indices = [Index("shopId"), Index("ackedAtUtc")])
@@ -181,6 +203,21 @@ data class PrinterProfileEntity(
     val modelName: String,
     val useBitmapFallback: Boolean,
     val autoPrint: Boolean,
+    @ColumnInfo(defaultValue = "0") val isEmulator: Boolean = false,
+)
+
+@Entity(
+    tableName = "payment_account",
+    foreignKeys = [ForeignKey(entity = ShopEntity::class, parentColumns = ["id"], childColumns = ["shopId"], onDelete = ForeignKey.CASCADE)],
+)
+data class PaymentAccountEntity(
+    @PrimaryKey val shopId: String,
+    val bankBin: String,
+    val bankName: String,
+    val accountNumber: String,
+    val accountName: String,
+    val enabled: Boolean,
+    val updatedAtUtc: Long,
 )
 
 @Entity(

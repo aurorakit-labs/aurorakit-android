@@ -36,6 +36,106 @@ class ShopRepository(private val db: AppDatabase) {
         db.shopDao().setCatalogRevision(shopId, next, System.currentTimeMillis())
         return next
     }
+
+    suspend fun updateShopProfile(id: String, name: String, address: String?, phone: String?): DomainResult<Unit> {
+        val existing = db.shopDao().byId(id) ?: return DomainResult.Err(DomainError.SHOP_NOT_FOUND)
+        if (name.trim().isEmpty()) return DomainResult.Err(DomainError.INVALID_NAME)
+        db.shopDao().upsert(
+            existing.copy(
+                name = name.trim(),
+                address = CustomerInfoValidator.normalizedNote(address),
+                phone = CustomerInfoValidator.normalizedNote(phone),
+                updatedAtUtc = System.currentTimeMillis(),
+            ),
+        )
+        return DomainResult.Ok(Unit)
+    }
+
+    // MARK: Tài khoản nhận VietQR
+
+    suspend fun paymentAccount(shopId: String): PaymentAccountConfig? =
+        db.paymentAccountDao().byShop(shopId)?.toDomain()
+
+    fun observePaymentAccount(shopId: String): Flow<PaymentAccountConfig?> =
+        db.paymentAccountDao().observeByShop(shopId).map { it?.toDomain() }
+
+    suspend fun savePaymentAccount(config: PaymentAccountConfig): DomainResult<Unit> {
+        val normalized = config.normalized.copy(updatedAtUtc = System.currentTimeMillis())
+        normalized.validate()?.let { return DomainResult.Err(it) }
+        db.paymentAccountDao().upsert(normalized.toEntity())
+        return DomainResult.Ok(Unit)
+    }
+
+    suspend fun deletePaymentAccount(shopId: String) {
+        db.paymentAccountDao().deleteByShop(shopId)
+    }
+
+    /** Áp thông tin đồng bộ từ máy chủ (hồ sơ shop + tài khoản VietQR) cho thiết bị nhân viên. */
+    suspend fun applyShopSyncInfo(
+        shopId: String,
+        profileName: String?,
+        profileTimezone: String?,
+        profileAddress: String?,
+        profilePhone: String?,
+        paymentAccount: PaymentAccountConfig?,
+        includesPaymentAccount: Boolean,
+    ) {
+        val existing = db.shopDao().byId(shopId)
+        if (existing != null && profileName != null) {
+            db.shopDao().upsert(
+                existing.copy(
+                    name = profileName,
+                    timezone = profileTimezone ?: existing.timezone,
+                    address = profileAddress,
+                    phone = profilePhone,
+                    updatedAtUtc = System.currentTimeMillis(),
+                ),
+            )
+        }
+        if (includesPaymentAccount) {
+            if (paymentAccount != null) {
+                val normalized = paymentAccount.normalized.copy(shopId = shopId)
+                if (normalized.validate() == null) {
+                    db.paymentAccountDao().upsert(normalized.toEntity())
+                }
+            } else {
+                db.paymentAccountDao().deleteByShop(shopId)
+            }
+        }
+    }
+
+    /** Cấp mã quầy ổn định cho thiết bị nhân viên. Q01 dành cho chủ quầy; không tái sử dụng. */
+    suspend fun assignCounterCode(shopId: String, deviceId: String): String {
+        val existing = db.deviceDao().byId(deviceId)
+        if (existing != null && existing.shopId == shopId && !existing.counterCode.isNullOrEmpty()) {
+            return OrderCode.normalizedCounterCode(existing.counterCode)
+        }
+        var maxNumber = 1
+        for (code in db.deviceDao().counterCodes(shopId)) {
+            maxNumber = maxOf(maxNumber, OrderCode.counterNumber(code))
+        }
+        for (code in db.orderDao().counterCodes(shopId)) {
+            maxNumber = maxOf(maxNumber, OrderCode.counterNumber(code))
+        }
+        val assigned = OrderCode.normalizedCounterCode("Q${maxNumber + 1}")
+        db.deviceDao().setCounterCode(deviceId, shopId, assigned)
+        return assigned
+    }
+
+    /** Mã quầy của thiết bị này trong shop: chủ quầy Q01, nhân viên theo mã máy chủ cấp. */
+    suspend fun counterCodeFor(shopId: String, deviceId: String, isStaff: Boolean): String {
+        val stored = db.appStateDao().get("counter_code:$shopId")
+        if (!stored.isNullOrEmpty()) return OrderCode.normalizedCounterCode(stored)
+        if (!isStaff) {
+            db.appStateDao().put(AppStateEntity("counter_code:$shopId", "Q01"))
+            return "Q01"
+        }
+        return OrderCode.fallbackCounterCode(deviceId)
+    }
+
+    suspend fun storeCounterCode(shopId: String, counterCode: String) {
+        db.appStateDao().put(AppStateEntity("counter_code:$shopId", OrderCode.normalizedCounterCode(counterCode)))
+    }
 }
 
 class ProductRepository(private val db: AppDatabase, private val shops: ShopRepository) {

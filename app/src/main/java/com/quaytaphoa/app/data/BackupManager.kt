@@ -50,6 +50,8 @@ class BackupManager(private val db: AppDatabase) {
                 put(JSONObject().apply {
                     put("id", s.id); put("name", s.name); put("timezone", s.timezone)
                     put("catalogRevision", s.catalogRevision); put("createdAtUtc", s.createdAtUtc); put("updatedAtUtc", s.updatedAtUtc)
+                    s.address?.let { put("address", it) }
+                    s.phone?.let { put("phone", it) }
                 })
             }
         })
@@ -87,6 +89,15 @@ class BackupManager(private val db: AppDatabase) {
                         o.changeVnd?.let { put("changeVnd", it) }
                         put("checkoutAttemptId", o.checkoutAttemptId); put("createdAtUtc", o.createdAtUtc)
                         put("businessDate", o.businessDate); put("syncState", o.syncState)
+                        put("orderCode", o.orderCode); put("counterCode", o.counterCode); put("dailySequence", o.dailySequence)
+                        o.customerName?.let { put("customerName", it) }
+                        o.customerPhone?.let { put("customerPhone", it) }
+                        o.customerNote?.let { put("customerNote", it) }
+                        o.paymentReference?.let { put("paymentReference", it) }
+                        o.vietQrPayload?.let { put("vietQrPayload", it) }
+                        o.paymentBankName?.let { put("paymentBankName", it) }
+                        o.paymentAccountName?.let { put("paymentAccountName", it) }
+                        o.paymentAccountLast4?.let { put("paymentAccountLast4", it) }
                     })
                 }
             }
@@ -121,10 +132,20 @@ class BackupManager(private val db: AppDatabase) {
                     put("id", p.id); put("shopId", p.shopId); put("displayName", p.displayName)
                     put("paperWidthMm", p.paperWidthMm); put("transport", p.transport); put("address", p.address)
                     put("modelName", p.modelName); put("useBitmapFallback", p.useBitmapFallback); put("autoPrint", p.autoPrint)
+                    put("isEmulator", p.isEmulator)
                 })
             }
         }
         data.put("printerProfiles", printers)
+        data.put("paymentAccounts", JSONArray().apply {
+            db.paymentAccountDao().all().forEach { a ->
+                put(JSONObject().apply {
+                    put("shopId", a.shopId); put("bankBin", a.bankBin); put("bankName", a.bankName)
+                    put("accountNumber", a.accountNumber); put("accountName", a.accountName)
+                    put("enabled", a.enabled); put("updatedAtUtc", a.updatedAtUtc)
+                })
+            }
+        })
 
         return JSONObject().apply {
             put("formatVersion", BackupCodec.FORMAT_VERSION)
@@ -144,7 +165,9 @@ class BackupManager(private val db: AppDatabase) {
                     val s = shops.getJSONObject(i)
                     db.shopDao().upsert(
                         ShopEntity(s.getString("id"), s.getString("name"), s.optString("timezone", "Asia/Ho_Chi_Minh"),
-                            s.optLong("catalogRevision", 1), s.getLong("createdAtUtc"), s.getLong("updatedAtUtc")),
+                            s.optLong("catalogRevision", 1), s.getLong("createdAtUtc"), s.getLong("updatedAtUtc"),
+                            s.optString("address").takeIf { it.isNotEmpty() },
+                            s.optString("phone").takeIf { it.isNotEmpty() }),
                     )
                 }
                 val products = data.getJSONArray("products")
@@ -167,17 +190,43 @@ class BackupManager(private val db: AppDatabase) {
                 for (i in 0 until orders.length()) {
                     val o = orders.getJSONObject(i)
                     runCatching {
+                        val businessDate = o.getString("businessDate")
+                        val deviceId = o.getString("deviceId")
+                        val legacyReceipt = o.getString("receiptNumber")
+                        val counterCode = o.optString("counterCode").takeIf { it.isNotEmpty() }
+                            ?: com.quaytaphoa.app.domain.OrderCode.fallbackCounterCode(deviceId)
+                        val dailySequence = if (o.has("dailySequence")) o.getLong("dailySequence")
+                        else legacyReceipt.substringAfterLast("-").toLongOrNull() ?: 1
+                        val orderCode = o.optString("orderCode").takeIf { it.isNotEmpty() }
+                            ?: if (legacyReceipt.startsWith("HD-")) legacyReceipt
+                            else com.quaytaphoa.app.domain.OrderCode.make(businessDate, counterCode, dailySequence)
                         db.orderDao().insertOrder(
                             OrderEntity(
-                                o.getString("id"), o.getString("shopId"), o.getString("deviceId"), o.getString("receiptNumber"),
+                                o.getString("id"), o.getString("shopId"), deviceId, orderCode,
                                 o.getString("status"), o.getLong("subtotalVnd"), o.getLong("discountVnd"), o.getLong("totalVnd"),
                                 o.getString("paymentMethod"),
                                 if (o.has("cashReceivedVnd")) o.getLong("cashReceivedVnd") else null,
                                 if (o.has("changeVnd")) o.getLong("changeVnd") else null,
-                                o.getString("checkoutAttemptId"), o.getLong("createdAtUtc"), o.getString("businessDate"),
+                                o.getString("checkoutAttemptId"), o.getLong("createdAtUtc"), businessDate,
                                 o.optString("syncState", "LOCAL_ONLY"),
+                                orderCode = orderCode,
+                                counterCode = counterCode,
+                                dailySequence = dailySequence,
+                                customerName = o.optString("customerName").takeIf { it.isNotEmpty() },
+                                customerPhone = o.optString("customerPhone").takeIf { it.isNotEmpty() },
+                                customerNote = o.optString("customerNote").takeIf { it.isNotEmpty() },
+                                paymentReference = o.optString("paymentReference").takeIf { it.isNotEmpty() },
+                                vietQrPayload = o.optString("vietQrPayload").takeIf { it.isNotEmpty() },
+                                paymentBankName = o.optString("paymentBankName").takeIf { it.isNotEmpty() },
+                                paymentAccountName = o.optString("paymentAccountName").takeIf { it.isNotEmpty() },
+                                paymentAccountLast4 = o.optString("paymentAccountLast4").takeIf { it.isNotEmpty() },
                             ),
                         )
+                        val seqKey = "order_seq:${o.getString("shopId")}:$deviceId:$businessDate"
+                        val currentSeq = db.appStateDao().get(seqKey)?.toLongOrNull() ?: 0L
+                        if (dailySequence > currentSeq) {
+                            db.appStateDao().put(AppStateEntity(seqKey, dailySequence.toString()))
+                        }
                     }
                 }
                 val lines = data.getJSONArray("orderLines")
@@ -209,8 +258,24 @@ class BackupManager(private val db: AppDatabase) {
                     db.printerDao().upsertProfile(
                         PrinterProfileEntity(p.getString("id"), p.getString("shopId"), p.getString("displayName"),
                             p.getInt("paperWidthMm"), p.getString("transport"), p.getString("address"),
-                            p.optString("modelName", ""), p.optBoolean("useBitmapFallback", true), p.optBoolean("autoPrint", false)),
+                            p.optString("modelName", ""), p.optBoolean("useBitmapFallback", true), p.optBoolean("autoPrint", false),
+                            p.optBoolean("isEmulator", false)),
                     )
+                }
+                val paymentAccounts = data.optJSONArray("paymentAccounts")
+                if (paymentAccounts != null) {
+                    for (i in 0 until paymentAccounts.length()) {
+                        val a = paymentAccounts.getJSONObject(i)
+                        runCatching {
+                            db.paymentAccountDao().upsert(
+                                PaymentAccountEntity(
+                                    a.getString("shopId"), a.getString("bankBin"), a.getString("bankName"),
+                                    a.getString("accountNumber"), a.getString("accountName"),
+                                    a.optBoolean("enabled", true), a.optLong("updatedAtUtc", System.currentTimeMillis()),
+                                ),
+                            )
+                        }
+                    }
                 }
             }
             DomainResult.Ok(Unit)

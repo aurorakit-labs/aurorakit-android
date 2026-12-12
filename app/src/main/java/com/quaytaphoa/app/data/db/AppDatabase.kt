@@ -4,8 +4,8 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 
 /**
- * Schema v2 (thêm product.productDescription). Future versions must add sequential migrations in
- * [Migrations] and bump [version]; never use destructive fallback in release.
+ * Schema v3 (VietQR + mã đơn nhiều quầy + thông tin khách/shop). Future versions must add
+ * sequential migrations in [Migrations] and bump [version]; never use destructive fallback.
  */
 @Database(
     entities = [
@@ -14,9 +14,9 @@ import androidx.room.RoomDatabase
         OrderEntity::class, OrderLineEntity::class, CancellationEntity::class,
         DeviceEntity::class, OutboxEntity::class, ProcessedEventEntity::class,
         EntitlementEntity::class, PrinterProfileEntity::class, PrintJobEntity::class,
-        WidgetSnapshotEntity::class, AppStateEntity::class,
+        WidgetSnapshotEntity::class, AppStateEntity::class, PaymentAccountEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,4 +33,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun printerDao(): PrinterDao
     abstract fun widgetDao(): WidgetDao
     abstract fun appStateDao(): AppStateDao
+    abstract fun paymentAccountDao(): PaymentAccountDao
 }

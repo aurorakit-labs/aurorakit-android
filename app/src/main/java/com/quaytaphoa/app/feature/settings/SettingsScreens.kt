@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -41,6 +42,8 @@ fun SettingsScreen(
     onOpenPro: () -> Unit,
     onOpenPrinters: () -> Unit,
     onOpenSharedCounter: () -> Unit,
+    onOpenPayment: () -> Unit,
+    onOpenShopProfile: () -> Unit,
     onExportBackup: suspend () -> String,
     onPrepareRestore: (String) -> DomainResult<*>,
     backupPreviewText: String?,
@@ -88,6 +91,14 @@ fun SettingsScreen(
             Spacer(Modifier.height(Space.md))
             OutlinedButton(onClick = onOpenShops, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Text("Danh sách cửa hàng")
+            }
+            Spacer(Modifier.height(Space.sm))
+            OutlinedButton(onClick = onOpenShopProfile, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Thông tin cửa hàng (in trên phiếu)")
+            }
+            Spacer(Modifier.height(Space.sm))
+            OutlinedButton(onClick = onOpenPayment, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Thanh toán VietQR")
             }
         }
 
@@ -397,16 +408,33 @@ fun PrinterListScreen(
                             Text(profile.displayName, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "${profile.paperWidthMm}mm · ${transportLabel(profile.transport)}" +
+                                    (if (profile.isEmulator) " · Giả lập dev" else "") +
                                     if (profile.autoPrint) " · Tự động in" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (profile.transport == PrinterTransport.LAN) {
+                                Text(
+                                    profile.address,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+fun isAndroidEmulator(): Boolean {
+    val fingerprint = android.os.Build.FINGERPRINT ?: ""
+    val model = android.os.Build.MODEL ?: ""
+    val product = android.os.Build.PRODUCT ?: ""
+    return fingerprint.contains("generic", ignoreCase = true) ||
+        model.contains("Emulator", ignoreCase = true) ||
+        product.contains("sdk", ignoreCase = true)
 }
 
 fun transportLabel(transport: PrinterTransport): String = when (transport) {
@@ -528,6 +556,37 @@ fun PrinterSearchScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) { Text("Kết nối máy in LAN") }
+
+        Spacer(Modifier.height(Space.xl))
+        Text("Giả lập máy in trên máy tính (dev)", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "Mở phần mềm giả lập ESC/POS trên máy tính (ví dụ CrossEscPos) cho nghe cổng 9100. " +
+                "Máy thật nhập IP LAN của máy tính; Android Emulator dùng 10.0.2.2. " +
+                "Hồ sơ giả lập chỉ lưu trên máy dev, không ảnh hưởng bản phát hành/TestFlight.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Space.sm))
+        var emulatorAddress by remember { mutableStateOf(if (isAndroidEmulator()) "10.0.2.2:9100" else "") }
+        QthTextField("IP máy tính chạy giả lập", emulatorAddress, { emulatorAddress = it }, placeholder = "Ví dụ: 192.168.1.20:9100")
+        Spacer(Modifier.height(Space.sm))
+        OutlinedButton(
+            onClick = {
+                if (emulatorAddress.isNotBlank()) {
+                    onSelect(
+                        DiscoveredPrinter(
+                            "Giả lập ESC/POS trên máy tính",
+                            emulatorAddress.trim(),
+                            PrinterTransport.LAN,
+                            bonded = false,
+                            isEmulator = true,
+                        ),
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) { Text("Thêm giả lập máy in") }
     }
 }
 
@@ -546,6 +605,8 @@ fun PrinterConfigScreen(
     var name by remember { mutableStateOf(initial.displayName) }
     var paper by remember { mutableStateOf(initial.paperWidthMm) }
     var transport by remember { mutableStateOf(initial.transport) }
+    var address by remember { mutableStateOf(initial.address) }
+    var isEmulator by remember { mutableStateOf(initial.isEmulator) }
     var useBitmap by remember { mutableStateOf(initial.useBitmapFallback) }
     var autoPrint by remember { mutableStateOf(initial.autoPrint) }
 
@@ -553,8 +614,10 @@ fun PrinterConfigScreen(
         displayName = name.ifBlank { initial.displayName },
         paperWidthMm = paper,
         transport = transport,
+        address = address.trim().ifEmpty { initial.address },
         useBitmapFallback = useBitmap,
         autoPrint = autoPrint && isPro,
+        isEmulator = isEmulator && transport == PrinterTransport.LAN,
     )
 
     Column(
@@ -564,7 +627,23 @@ fun PrinterConfigScreen(
         Spacer(Modifier.height(Space.lg))
         QthTextField("Tên máy in", name, { name = it })
         Spacer(Modifier.height(Space.md))
-        Text("Địa chỉ: ${initial.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (transport == PrinterTransport.LAN) {
+            QthTextField("Địa chỉ IP:cổng", address, { address = it }, placeholder = "Ví dụ: 192.168.1.20:9100")
+            Spacer(Modifier.height(Space.md))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Đây là giả lập trên máy tính (dev)", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Mở phần mềm giả lập ESC/POS trên máy tính, cho nghe cổng 9100. Máy thật nhập IP LAN của máy tính; Android Emulator dùng 10.0.2.2.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = isEmulator, onCheckedChange = { isEmulator = it }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+        } else {
+            Text("Địa chỉ: ${initial.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
 
         Spacer(Modifier.height(Space.lg))
         Text("Khổ giấy", style = MaterialTheme.typography.titleMedium)
@@ -664,5 +743,265 @@ fun PrinterConfigScreen(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Xóa máy in này") }
         }
+    }
+}
+
+/** Thông tin cửa hàng in trên phiếu/PDF. Chỉ chủ quầy sửa. */
+@Composable
+fun ShopProfileScreen(
+    shop: Shop,
+    role: Role,
+    onSave: suspend (String, String?, String?) -> DomainResult<Unit>,
+    onBack: () -> Unit,
+) {
+    var name by remember(shop.id) { mutableStateOf(shop.name) }
+    var address by remember(shop.id) { mutableStateOf(shop.address ?: "") }
+    var phone by remember(shop.id) { mutableStateOf(shop.phone ?: "") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val readOnly = role == Role.STAFF
+
+    Column(
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
+    ) {
+        Text("Thông tin cửa hàng", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "Tên, địa chỉ và số điện thoại sẽ in ở đầu phiếu bán hàng và file PDF.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Space.lg))
+        OutlinedTextField(
+            value = name, onValueChange = { name = it; saved = false },
+            label = { Text("Tên cửa hàng") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, enabled = !readOnly,
+        )
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = address, onValueChange = { address = it; saved = false },
+            label = { Text("Địa chỉ") }, modifier = Modifier.fillMaxWidth(),
+            minLines = 2, maxLines = 3, enabled = !readOnly,
+        )
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = phone, onValueChange = { phone = it; saved = false },
+            label = { Text("Số điện thoại") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, enabled = !readOnly,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+            ),
+        )
+        if (readOnly) {
+            Spacer(Modifier.height(Space.md))
+            Text(
+                "Thông tin cửa hàng do chủ quầy quản lý và đồng bộ qua quầy chung. Nhân viên chỉ xem.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        error?.let {
+            Spacer(Modifier.height(Space.md))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (saved) {
+            Spacer(Modifier.height(Space.md))
+            Text("Đã lưu thông tin cửa hàng.", color = LocalQthTokens.current.success, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(Space.xl))
+        PrimaryButton(
+            text = "Lưu thông tin cửa hàng",
+            onClick = {
+                scope.launch {
+                    when (val result = onSave(name, address, phone)) {
+                        is DomainResult.Ok -> { saved = true; error = null }
+                        is DomainResult.Err -> error = result.error.messageVi
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !readOnly,
+        )
+        Spacer(Modifier.height(Space.md))
+        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Quay lại") }
+    }
+}
+
+/** Cấu hình tài khoản nhận VietQR offline. Chỉ chủ quầy sửa; nhân viên xem bản đồng bộ. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PaymentAccountScreen(
+    shop: Shop,
+    role: Role,
+    initial: PaymentAccountConfig?,
+    onSave: suspend (PaymentAccountConfig) -> DomainResult<Unit>,
+    onDelete: suspend () -> DomainResult<Unit>,
+    onBack: () -> Unit,
+) {
+    var selectedBin by remember(shop.id, initial?.bankBin) {
+        mutableStateOf(initial?.bankBin?.takeIf { VietQRBanks.bank(it) != null } ?: VietQRBanks.common.first().bin)
+    }
+    var bankName by remember(shop.id, initial?.bankName) {
+        mutableStateOf(initial?.bankName ?: VietQRBanks.common.first().name)
+    }
+    var customBin by remember(shop.id, initial?.bankBin) {
+        mutableStateOf(initial?.bankBin?.takeIf { VietQRBanks.bank(it) == null } ?: "")
+    }
+    var accountNumber by remember(shop.id, initial?.accountNumber) { mutableStateOf(initial?.accountNumber ?: "") }
+    var accountName by remember(shop.id, initial?.accountName) { mutableStateOf(initial?.accountName ?: "") }
+    var enabled by remember(shop.id, initial?.enabled) { mutableStateOf(initial?.enabled ?: true) }
+    var bankMenuOpen by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val readOnly = role == Role.STAFF
+    val effectiveBin = customBin.trim().ifEmpty { selectedBin }
+
+    val previewConfig = remember(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled) {
+        val config = PaymentAccountConfig(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled).normalized
+        if (config.validate() == null) config else null
+    }
+
+    Column(
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
+    ) {
+        Text("Thanh toán VietQR", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "App tạo mã VietQR ngay trên máy, không cần Internet. Mỗi đơn có mã riêng gồm số tiền và mã đơn để đối soát với sao kê ngân hàng.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Space.lg))
+
+        ExposedDropdownMenuBox(expanded = bankMenuOpen, onExpandedChange = { if (!readOnly) bankMenuOpen = it }) {
+            OutlinedTextField(
+                value = VietQRBanks.bank(selectedBin)?.name ?: bankName,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Ngân hàng") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankMenuOpen) },
+                modifier = Modifier.menuAnchor().fillMaxWidth(),
+                enabled = !readOnly,
+            )
+            ExposedDropdownMenu(expanded = bankMenuOpen, onDismissRequest = { bankMenuOpen = false }) {
+                VietQRBanks.common.forEach { bank ->
+                    DropdownMenuItem(
+                        text = { Text(bank.name) },
+                        onClick = {
+                            selectedBin = bank.bin
+                            bankName = bank.name
+                            customBin = ""
+                            bankMenuOpen = false
+                            saved = false
+                        },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = bankName, onValueChange = { bankName = it; saved = false },
+            label = { Text("Tên ngân hàng") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, enabled = !readOnly,
+        )
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = customBin, onValueChange = { customBin = it.filter { ch -> ch.isDigit() }; saved = false },
+            label = { Text("Mã BIN tùy chỉnh (nếu ngân hàng chưa có trong danh sách)") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !readOnly,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
+        )
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = accountNumber, onValueChange = { accountNumber = it; saved = false },
+            label = { Text("Số tài khoản") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, enabled = !readOnly,
+        )
+        Spacer(Modifier.height(Space.md))
+        OutlinedTextField(
+            value = accountName, onValueChange = { accountName = it; saved = false },
+            label = { Text("Tên chủ tài khoản") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, enabled = !readOnly,
+            supportingText = { Text("App tự chuyển thành chữ in hoa không dấu trong mã QR.") },
+        )
+        Spacer(Modifier.height(Space.md))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Bật thanh toán VietQR", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; saved = false }, enabled = !readOnly)
+        }
+
+        if (previewConfig != null) {
+            val payload = remember(previewConfig) { VietQR.staticPayload(previewConfig).getOrNull() }
+            if (payload != null) {
+                Spacer(Modifier.height(Space.lg))
+                Text("Mã QR tĩnh xem trước", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(Space.sm))
+                val qrBitmap = remember(payload) { com.quaytaphoa.app.platform.share.QrCode.bitmap(payload, 660) }
+                androidx.compose.foundation.Image(
+                    bitmap = qrBitmap.asImageBitmap(),
+                    contentDescription = "Mã VietQR tĩnh xem trước",
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+                Text(
+                    "Mã này chưa có số tiền/mã đơn. Khi thanh toán, app tạo mã động riêng cho từng đơn.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (readOnly) {
+            Spacer(Modifier.height(Space.md))
+            Text(
+                "Tài khoản nhận tiền do chủ quầy cấu hình và đồng bộ qua quầy chung. Nhân viên chỉ xem, không sửa được.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        error?.let {
+            Spacer(Modifier.height(Space.md))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (saved) {
+            Spacer(Modifier.height(Space.md))
+            Text("Đã lưu tài khoản VietQR.", color = LocalQthTokens.current.success, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(Space.xl))
+        PrimaryButton(
+            text = "Lưu tài khoản VietQR",
+            onClick = {
+                scope.launch {
+                    val config = PaymentAccountConfig(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled)
+                    when (val result = onSave(config)) {
+                        is DomainResult.Ok -> { saved = true; error = null }
+                        is DomainResult.Err -> error = result.error.messageVi
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !readOnly,
+        )
+        if (initial != null) {
+            Spacer(Modifier.height(Space.md))
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        when (val result = onDelete()) {
+                            is DomainResult.Ok -> { saved = true; error = null; accountNumber = ""; accountName = "" }
+                            is DomainResult.Err -> error = result.error.messageVi
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                enabled = !readOnly,
+            ) { Text("Xóa cấu hình VietQR") }
+        }
+        Spacer(Modifier.height(Space.md))
+        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Quay lại") }
     }
 }

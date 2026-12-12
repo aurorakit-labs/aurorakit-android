@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.quaytaphoa.app.designsystem.*
@@ -53,7 +54,12 @@ fun OrderListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Phiếu ${order.receiptNumber}", style = MaterialTheme.typography.titleMedium)
+                            Text(order.displayOrderCode, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${order.customerName ?: "Khách lẻ"} · ${order.paymentMethod.displayName} · Quầy ${order.counterCode}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Text(
                                 BusinessDate.formatDisplayDateTime(order.createdAtUtc, DEFAULT_TIMEZONE) +
                                     " · ${order.lines.sumOf { it.quantity }} món",
@@ -118,8 +124,16 @@ fun OrderDetailScreen(
         Text("Chi tiết đơn", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.md))
         SectionCard(Modifier.fillMaxWidth()) {
-            Text("Phiếu ${order.receiptNumber}", style = MaterialTheme.typography.titleMedium)
+            Text(order.displayOrderCode, style = MaterialTheme.typography.titleMedium)
             Text(receipt.dateTimeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(receipt.counterName ?: "Quầy ${order.counterCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row { Text("Khách hàng", Modifier.weight(1f)); Text(order.customerName ?: "Khách lẻ") }
+            order.customerPhone?.takeIf { it.isNotEmpty() }?.let {
+                Row { Text("SĐT khách", Modifier.weight(1f)); Text(it) }
+            }
+            order.customerNote?.takeIf { it.isNotEmpty() }?.let {
+                Text("Ghi chú: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(Space.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 when (order.status) {
@@ -143,6 +157,9 @@ fun OrderDetailScreen(
                 Row(Modifier.padding(vertical = Space.xs)) {
                     Column(Modifier.weight(1f)) {
                         Text("${line.productNameSnapshot} x${line.quantity}", style = MaterialTheme.typography.bodyLarge)
+                        line.barcodeSnapshot?.takeIf { it.isNotEmpty() }?.let {
+                            Text("Mã: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(Money.format(line.unitPriceVnd), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     MoneyText(line.lineTotalVnd, style = MaterialTheme.typography.bodyLarge)
@@ -161,7 +178,33 @@ fun OrderDetailScreen(
                     Row { Text("Tiền mặt", Modifier.weight(1f)); MoneyText(order.cashReceivedVnd ?: 0) }
                     Row { Text("Tiền thừa", Modifier.weight(1f)); MoneyText(order.changeVnd ?: 0) }
                 }
-                PaymentMethod.TRANSFER -> Text("Chuyển khoản (đã nhận đủ)")
+                PaymentMethod.TRANSFER, PaymentMethod.VIETQR -> {
+                    Row { Text("Thanh toán", Modifier.weight(1f)); Text(order.paymentMethod.displayName) }
+                    order.paymentBankName?.takeIf { it.isNotEmpty() }?.let {
+                        Row { Text("Ngân hàng nhận", Modifier.weight(1f)); Text(it) }
+                    }
+                    order.paymentAccountName?.takeIf { it.isNotEmpty() }?.let {
+                        Row { Text("Chủ tài khoản", Modifier.weight(1f)); Text(it) }
+                    }
+                    order.paymentAccountLast4?.takeIf { it.isNotEmpty() }?.let {
+                        Row { Text("Tài khoản nhận", Modifier.weight(1f)); Text("••••$it") }
+                    }
+                    Text(
+                        "Nội dung chuyển khoản: ${order.paymentReference ?: order.displayOrderCode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    order.vietQrPayload?.takeIf { it.isNotEmpty() }?.let { payload ->
+                        Spacer(Modifier.height(Space.sm))
+                        val qrBitmap = remember(payload) { com.quaytaphoa.app.platform.share.QrCode.bitmap(payload, 660) }
+                        androidx.compose.foundation.Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "VietQR của đơn này",
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                    }
+                }
             }
         }
 
@@ -216,7 +259,7 @@ fun OrderDetailScreen(
     if (showCancel) {
         AlertDialog(
             onDismissRequest = { showCancel = false },
-            title = { Text("Hủy đơn ${order.receiptNumber}?") },
+            title = { Text("Hủy đơn ${order.displayOrderCode}?") },
             text = {
                 Column {
                     Text("Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.")

@@ -104,6 +104,12 @@ interface CartDao {
 
     @Query("UPDATE cart SET checkoutAttemptId = :attemptId, updatedAtUtc = :now WHERE id = :cartId")
     suspend fun setCheckoutAttempt(cartId: String, attemptId: String?, now: Long)
+
+    @Query(
+        "UPDATE cart SET reservedOrderCode = :orderCode, reservedCounterCode = :counterCode, " +
+            "reservedDailySequence = :dailySequence, reservedBusinessDate = :businessDate, updatedAtUtc = :now WHERE id = :cartId",
+    )
+    suspend fun setReservation(cartId: String, orderCode: String?, counterCode: String?, dailySequence: Long?, businessDate: String?, now: Long)
 }
 
 @Dao
@@ -119,6 +125,12 @@ interface OrderDao {
 
     @Query("SELECT * FROM orders WHERE id = :id")
     suspend fun byId(id: String): OrderEntity?
+
+    @Query("SELECT * FROM orders WHERE shopId = :shopId AND orderCode = :orderCode AND id != :excludeId LIMIT 1")
+    suspend fun byOrderCode(shopId: String, orderCode: String, excludeId: String): OrderEntity?
+
+    @Query("SELECT DISTINCT counterCode FROM orders WHERE shopId = :shopId")
+    suspend fun counterCodes(shopId: String): List<String>
 
     @Query("SELECT * FROM order_line WHERE orderId = :orderId")
     suspend fun linesOf(orderId: String): List<OrderLineEntity>
@@ -184,6 +196,30 @@ interface DeviceDao {
 
     @Query("UPDATE device SET lastSeenAtUtc = :now WHERE id = :id")
     suspend fun touch(id: String, now: Long)
+
+    @Query("UPDATE device SET counterCode = :counterCode WHERE id = :id AND shopId = :shopId")
+    suspend fun setCounterCode(id: String, shopId: String, counterCode: String)
+
+    @Query("SELECT counterCode FROM device WHERE shopId = :shopId AND counterCode IS NOT NULL")
+    suspend fun counterCodes(shopId: String): List<String>
+}
+
+@Dao
+interface PaymentAccountDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(account: PaymentAccountEntity)
+
+    @Query("SELECT * FROM payment_account WHERE shopId = :shopId LIMIT 1")
+    suspend fun byShop(shopId: String): PaymentAccountEntity?
+
+    @Query("SELECT * FROM payment_account WHERE shopId = :shopId LIMIT 1")
+    fun observeByShop(shopId: String): Flow<PaymentAccountEntity?>
+
+    @Query("DELETE FROM payment_account WHERE shopId = :shopId")
+    suspend fun deleteByShop(shopId: String)
+
+    @Query("SELECT * FROM payment_account")
+    suspend fun all(): List<PaymentAccountEntity>
 }
 
 @Dao

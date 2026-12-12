@@ -3,8 +3,10 @@ package com.quaytaphoa.app.platform.lan
 import com.quaytaphoa.app.domain.Order
 import com.quaytaphoa.app.domain.OrderLine
 import com.quaytaphoa.app.domain.OrderStatus
+import com.quaytaphoa.app.domain.PaymentAccountConfig
 import com.quaytaphoa.app.domain.PaymentMethod
 import com.quaytaphoa.app.domain.Product
+import com.quaytaphoa.app.domain.Shop
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -14,12 +16,27 @@ object LanPayloads {
 
     fun orderToJson(order: Order): JSONObject = JSONObject().apply {
         put("id", order.id); put("shopId", order.shopId); put("deviceId", order.deviceId)
-        put("receiptNumber", order.receiptNumber)
+        put("receiptNumber", order.displayOrderCode)
+        put("orderCode", order.displayOrderCode)
+        put("counterCode", order.counterCode)
+        put("dailySequence", order.dailySequence)
         put("status", if (order.status == OrderStatus.CANCELLED) "cancelled" else "paid")
         put("subtotalVnd", order.subtotalVnd); put("discountVnd", order.discountVnd); put("totalVnd", order.totalVnd)
-        put("paymentMethod", if (order.paymentMethod == PaymentMethod.TRANSFER) "transfer" else "cash")
+        put("paymentMethod", when (order.paymentMethod) {
+            PaymentMethod.CASH -> "cash"
+            PaymentMethod.TRANSFER -> "transfer"
+            PaymentMethod.VIETQR -> "vietqr"
+        })
         order.cashReceivedVnd?.let { put("cashReceivedVnd", it) }
         order.changeVnd?.let { put("changeVnd", it) }
+        order.customerName?.let { put("customerName", it) }
+        order.customerPhone?.let { put("customerPhone", it) }
+        order.customerNote?.let { put("customerNote", it) }
+        order.paymentReference?.let { put("paymentReference", it) }
+        order.vietQrPayload?.let { put("vietQrPayload", it) }
+        order.paymentBankName?.let { put("paymentBankName", it) }
+        order.paymentAccountName?.let { put("paymentAccountName", it) }
+        order.paymentAccountLast4?.let { put("paymentAccountLast4", it) }
         put("checkoutAttemptId", order.checkoutAttemptId)
         put("createdAtUtc", order.createdAtUtc); put("businessDate", order.businessDate)
         order.cancellationReason?.let { put("cancellationReason", it) }
@@ -53,23 +70,44 @@ object LanPayloads {
                 ),
             )
         }
+        val businessDate = json.getString("businessDate")
+        val deviceId = json.getString("deviceId")
+        val legacyReceipt = json.getString("receiptNumber")
+        val counterCode = json.optString("counterCode").takeIf { it.isNotEmpty() }
+            ?: com.quaytaphoa.app.domain.OrderCode.fallbackCounterCode(deviceId)
+        val dailySequence = if (json.has("dailySequence")) json.getLong("dailySequence")
+        else legacyReceipt.substringAfterLast("-").toLongOrNull() ?: 1
+        val orderCode = json.optString("orderCode").takeIf { it.isNotEmpty() }
+            ?: if (legacyReceipt.startsWith("HD-")) legacyReceipt
+            else com.quaytaphoa.app.domain.OrderCode.make(businessDate, counterCode, dailySequence)
         return Order(
             id = json.getString("id"),
             shopId = json.getString("shopId"),
-            deviceId = json.getString("deviceId"),
-            receiptNumber = json.getString("receiptNumber"),
+            deviceId = deviceId,
+            receiptNumber = orderCode,
             status = if (json.optString("status") == "cancelled") OrderStatus.CANCELLED else OrderStatus.PAID,
             lines = lines,
             subtotalVnd = json.getLong("subtotalVnd"),
             discountVnd = json.getLong("discountVnd"),
             totalVnd = json.getLong("totalVnd"),
-            paymentMethod = if (json.optString("paymentMethod") == "transfer") PaymentMethod.TRANSFER else PaymentMethod.CASH,
+            paymentMethod = PaymentMethod.fromStorage(json.optString("paymentMethod")),
             cashReceivedVnd = if (json.has("cashReceivedVnd")) json.getLong("cashReceivedVnd") else null,
             changeVnd = if (json.has("changeVnd")) json.getLong("changeVnd") else null,
             checkoutAttemptId = json.getString("checkoutAttemptId"),
             createdAtUtc = json.getLong("createdAtUtc"),
-            businessDate = json.getString("businessDate"),
+            businessDate = businessDate,
             cancellationReason = if (json.has("cancellationReason")) json.getString("cancellationReason") else null,
+            orderCode = orderCode,
+            counterCode = counterCode,
+            dailySequence = dailySequence,
+            customerName = json.optString("customerName").takeIf { it.isNotEmpty() },
+            customerPhone = json.optString("customerPhone").takeIf { it.isNotEmpty() },
+            customerNote = json.optString("customerNote").takeIf { it.isNotEmpty() },
+            paymentReference = json.optString("paymentReference").takeIf { it.isNotEmpty() },
+            vietQrPayload = json.optString("vietQrPayload").takeIf { it.isNotEmpty() },
+            paymentBankName = json.optString("paymentBankName").takeIf { it.isNotEmpty() },
+            paymentAccountName = json.optString("paymentAccountName").takeIf { it.isNotEmpty() },
+            paymentAccountLast4 = json.optString("paymentAccountLast4").takeIf { it.isNotEmpty() },
         )
     }
 
@@ -77,6 +115,45 @@ object LanPayloads {
         put("eventId", UUID.randomUUID().toString())
         put("order", orderToJson(order))
     }.toString()
+
+    fun shopProfileJson(shop: Shop): JSONObject = JSONObject().apply {
+        put("name", shop.name)
+        put("timezone", shop.timezone)
+        shop.address?.let { put("address", it) }
+        shop.phone?.let { put("phone", it) }
+    }
+
+    fun paymentAccountJson(config: PaymentAccountConfig): JSONObject = JSONObject().apply {
+        put("shopId", config.shopId)
+        put("bankBin", config.bankBin)
+        put("bankName", config.bankName)
+        put("accountNumber", config.accountNumber)
+        put("accountName", config.accountName)
+        put("enabled", config.enabled)
+        put("updatedAtUtc", config.updatedAtUtc)
+    }
+
+    fun paymentAccountFromJson(json: JSONObject?): PaymentAccountConfig? {
+        if (json == null) return null
+        return PaymentAccountConfig(
+            shopId = json.optString("shopId"),
+            bankBin = json.optString("bankBin"),
+            bankName = json.optString("bankName"),
+            accountNumber = json.optString("accountNumber"),
+            accountName = json.optString("accountName"),
+            enabled = json.optBoolean("enabled", true),
+            updatedAtUtc = json.optLong("updatedAtUtc", System.currentTimeMillis()),
+        )
+    }
+
+    /** Gắn hồ sơ shop + mã quầy + tài khoản VietQR vào payload máy chủ gửi cho nhân viên (lan-v1 mục 10). */
+    fun withSyncInfo(payload: JSONObject, shop: Shop, counterCode: String?, paymentAccount: PaymentAccountConfig?): JSONObject {
+        payload.put("shopProfile", shopProfileJson(shop))
+        counterCode?.let { payload.put("counterCode", it) }
+        payload.put("includesPaymentAccount", true)
+        if (paymentAccount != null) payload.put("paymentAccount", paymentAccountJson(paymentAccount))
+        return payload
+    }
 
     fun catalogSnapshotPayload(revision: Long, products: List<Product>): JSONObject = JSONObject().apply {
         put("revision", revision)

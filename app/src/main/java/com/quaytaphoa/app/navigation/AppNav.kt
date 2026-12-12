@@ -71,6 +71,8 @@ object Routes {
     const val SHOPS = "s18_shops"
     const val PRO = "s19_pro"
     const val SETTINGS = "s20_settings"
+    const val PAYMENT = "s20_payment_vietqr"
+    const val SHOP_PROFILE = "s20_shop_profile"
     const val PRINTERS = "s21_printers"
     const val PRINTER_SEARCH = "s22_printer_search"
     const val PRINTER_CONFIG = "s23_printer_config/{profileId}"
@@ -138,6 +140,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
 
     LaunchedEffect(session.currentShop?.id, session.deviceId) {
         posVm.bind(session.currentShop, session.deviceId)
+        checkoutVm.bind(session.currentShop, session.deviceId, session.role == Role.STAFF)
         productsVm.bind(session.currentShop?.id)
         ordersVm.bind(session.currentShop)
         lanVm.bindDevices(session.currentShop?.id)
@@ -366,10 +369,17 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         lines = pos.cartLines,
                         state = checkout,
                         totals = checkoutVm.totals(pos.cartLines),
+                        vietQrPayload = checkoutVm.vietQrPayload(
+                            (pos.subtotalVnd - (com.quaytaphoa.app.domain.Money.parse(checkout.discountText) ?: 0)).coerceAtLeast(0),
+                        ),
                         onDiscountChange = { checkoutVm.setDiscount(it) },
                         onCashChange = { checkoutVm.setCash(it) },
                         onMethodChange = { checkoutVm.setMethod(it) },
                         onTransferConfirmedChange = { checkoutVm.setTransferConfirmed(it) },
+                        onCustomerNameChange = { checkoutVm.setCustomerName(it) },
+                        onCustomerPhoneChange = { checkoutVm.setCustomerPhone(it) },
+                        onCustomerNoteChange = { checkoutVm.setCustomerNote(it) },
+                        onPrintSlip = { checkoutVm.printPaymentSlip(shop, session.deviceId) },
                         onConfirm = {
                             checkoutVm.checkout(shop, session.deviceId, session.role, isStaff) { order ->
                                 printOutcome = null
@@ -466,7 +476,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         revenueVnd = revenue?.revenueVnd ?: session.todayRevenueVnd,
                         orderCount = revenue?.orderCount ?: session.todayOrderCount,
                         byDevice = revenue?.byDevice ?: emptyList(),
-                        deviceNames = devices.associate { it.id to it.displayName } + (session.deviceId to "Quầy này"),
+                        deviceNames = devices.associate { it.id to "Quầy ${it.counterCode} — ${it.displayName}" } +
+                            (session.deviceId to "Quầy ${checkout.counterCode} (máy này)"),
                         isPro = session.isPro,
                         onUpgradePro = { navController.navigate(Routes.PRO) },
                     )
@@ -557,6 +568,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                     onOpenPro = { navController.navigate(Routes.PRO) },
                     onOpenPrinters = { navController.navigate(Routes.PRINTERS) },
                     onOpenSharedCounter = { navController.navigate(Routes.SHARED_COUNTER) },
+                    onOpenPayment = { navController.navigate(Routes.PAYMENT) },
+                    onOpenShopProfile = { navController.navigate(Routes.SHOP_PROFILE) },
                     onExportBackup = { settingsVm.exportBackup() },
                     onPrepareRestore = { json ->
                         val result = settingsVm.prepareRestore(json)
@@ -580,6 +593,56 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                     message = settingsMessage,
                     onClearMessage = { settingsVm.clearMessage() },
                 )
+            }
+            composable(Routes.PAYMENT) {
+                if (shop != null) {
+                    var account by remember { mutableStateOf<com.quaytaphoa.app.domain.PaymentAccountConfig?>(null) }
+                    var loaded by remember { mutableStateOf(false) }
+                    LaunchedEffect(shop.id) {
+                        account = settingsVm.paymentAccount(shop.id)
+                        loaded = true
+                    }
+                    if (loaded) {
+                        com.quaytaphoa.app.feature.settings.PaymentAccountScreen(
+                            shop = shop,
+                            role = session.role,
+                            initial = account,
+                            onSave = { config ->
+                                val result = settingsVm.savePaymentAccount(config, session.role)
+                                if (result is DomainResult.Ok) {
+                                    account = settingsVm.paymentAccount(shop.id)
+                                    checkoutVm.bind(shop, session.deviceId, isStaff)
+                                }
+                                result
+                            },
+                            onDelete = {
+                                val result = settingsVm.deletePaymentAccount(shop.id, session.role)
+                                if (result is DomainResult.Ok) {
+                                    account = null
+                                    checkoutVm.bind(shop, session.deviceId, isStaff)
+                                }
+                                result
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize()) { CircularProgressIndicator(Modifier.align(androidx.compose.ui.Alignment.Center)) }
+                    }
+                }
+            }
+            composable(Routes.SHOP_PROFILE) {
+                if (shop != null) {
+                    com.quaytaphoa.app.feature.settings.ShopProfileScreen(
+                        shop = shop,
+                        role = session.role,
+                        onSave = { name, address, phone ->
+                            val result = settingsVm.saveShopProfile(shop.id, name, address, phone, session.role)
+                            if (result is DomainResult.Ok) sessionVm.refreshToday()
+                            result
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
             composable(Routes.PRINTERS) {
                 PrinterListScreen(
@@ -607,6 +670,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                             modelName = discovered.name,
                             useBitmapFallback = true,
                             autoPrint = false,
+                            isEmulator = discovered.isEmulator,
                         )
                         scope.launch {
                             container.printService.saveProfile(profile)

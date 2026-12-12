@@ -172,7 +172,13 @@ class LanHost(
                             else -> {
                                 authedDeviceId = envelope.deviceId
                                 db.deviceDao().touch(envelope.deviceId, System.currentTimeMillis())
-                                LanFraming.write(output, LanEnvelope(messageType = "hello", requestId = envelope.requestId, shopId = shopId, deviceId = hostDeviceId, payload = LanPayloads.helloPayload(hostDeviceName, "1.0.0", 0)).toJson())
+                                val counterCode = shops.assignCounterCode(shopId, envelope.deviceId)
+                                val shop = shops.shop(shopId)
+                                val hello = LanPayloads.helloPayload(hostDeviceName, "1.0.0", 0)
+                                if (shop != null) {
+                                    LanPayloads.withSyncInfo(hello, shop, counterCode, shops.paymentAccount(shopId))
+                                }
+                                LanFraming.write(output, LanEnvelope(messageType = "hello", requestId = envelope.requestId, shopId = shopId, deviceId = hostDeviceId, payload = hello).toJson())
                                 sendCatalog(output, shopId, envelope.deviceId, envelope.payload.optLong("lastCatalogRevision", 0))
                             }
                         }
@@ -256,8 +262,10 @@ class LanHost(
                 id = envelope.deviceId, shopId = shopId, displayName = deviceName,
                 role = "staff", publicKeyFingerprint = fingerprint,
                 pairedAtUtc = now, revokedAtUtc = null, lastSeenAtUtc = now,
+                counterCode = db.deviceDao().byId(envelope.deviceId)?.counterCode,
             ),
         )
+        shops.assignCounterCode(shopId, envelope.deviceId)
         inviteCode = null
         _state.value = _state.value.copy(inviteCode = null)
         LanFraming.write(
@@ -277,18 +285,26 @@ class LanHost(
     private suspend fun sendCatalog(output: java.io.OutputStream, shopId: String, staffDeviceId: String, staffRevision: Long) {
         val shop = shops.shop(shopId) ?: return
         val all = products.products(shopId)
+        val counterCode = shops.assignCounterCode(shopId, staffDeviceId)
+        val paymentAccount = shops.paymentAccount(shopId)
         val envelope = if (staffRevision in 1 until shop.catalogRevision) {
             val changed = all.filter { it.revision > staffRevision }
             LanEnvelope(
                 messageType = "catalog_delta", requestId = UUID.randomUUID().toString(),
                 shopId = shopId, deviceId = hostDeviceId,
-                payload = LanPayloads.catalogDeltaPayload(staffRevision, shop.catalogRevision, changed),
+                payload = LanPayloads.withSyncInfo(
+                    LanPayloads.catalogDeltaPayload(staffRevision, shop.catalogRevision, changed),
+                    shop, counterCode, paymentAccount,
+                ),
             )
         } else {
             LanEnvelope(
                 messageType = "catalog_snapshot", requestId = UUID.randomUUID().toString(),
                 shopId = shopId, deviceId = hostDeviceId,
-                payload = LanPayloads.catalogSnapshotPayload(shop.catalogRevision, all),
+                payload = LanPayloads.withSyncInfo(
+                    LanPayloads.catalogSnapshotPayload(shop.catalogRevision, all),
+                    shop, counterCode, paymentAccount,
+                ),
             )
         }
         LanFraming.write(output, envelope.toJson())

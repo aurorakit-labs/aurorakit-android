@@ -1,10 +1,13 @@
 package com.quaytaphoa.app.feature.pos
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.*
@@ -118,16 +121,21 @@ fun CartScreen(
     }
 }
 
-/** S10 — Thanh toán: cash/transfer, change, bank-verification disclaimer. */
+/** S10 — Thanh toán: tiền mặt/VietQR/chuyển khoản, thông tin khách, disclaimer ngân hàng. */
 @Composable
 fun CheckoutScreen(
     lines: List<CartLine>,
     state: CheckoutState,
     totals: CheckoutCalculator.Totals?,
+    vietQrPayload: String?,
     onDiscountChange: (String) -> Unit,
     onCashChange: (String) -> Unit,
     onMethodChange: (PaymentMethod) -> Unit,
     onTransferConfirmedChange: (Boolean) -> Unit,
+    onCustomerNameChange: (String) -> Unit,
+    onCustomerPhoneChange: (String) -> Unit,
+    onCustomerNoteChange: (String) -> Unit,
+    onPrintSlip: () -> Unit,
     onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -176,6 +184,41 @@ fun CheckoutScreen(
         )
         Spacer(Modifier.height(Space.lg))
 
+        Text("Khách hàng (không bắt buộc)", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(Space.sm))
+        OutlinedTextField(
+            value = state.customerName,
+            onValueChange = onCustomerNameChange,
+            label = { Text("Tên khách hàng") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Spacer(Modifier.height(Space.sm))
+        OutlinedTextField(
+            value = state.customerPhone,
+            onValueChange = onCustomerPhoneChange,
+            label = { Text("Số điện thoại") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+            ),
+            isError = state.error == DomainError.CUSTOMER_INFO_INVALID,
+            supportingText = if (state.error == DomainError.CUSTOMER_INFO_INVALID) {
+                { Text(state.error.messageVi) }
+            } else null,
+        )
+        Spacer(Modifier.height(Space.sm))
+        OutlinedTextField(
+            value = state.customerNote,
+            onValueChange = onCustomerNoteChange,
+            label = { Text("Ghi chú đơn hàng") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 2,
+            maxLines = 3,
+        )
+        Spacer(Modifier.height(Space.lg))
+
         Text("Phương thức thanh toán", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(Space.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -183,6 +226,12 @@ fun CheckoutScreen(
                 selected = state.method == PaymentMethod.CASH,
                 onClick = { onMethodChange(PaymentMethod.CASH) },
                 label = { Text("Tiền mặt") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            FilterChip(
+                selected = state.method == PaymentMethod.VIETQR,
+                onClick = { onMethodChange(PaymentMethod.VIETQR) },
+                label = { Text("VietQR") },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
             FilterChip(
@@ -228,12 +277,73 @@ fun CheckoutScreen(
                     )
                 }
             }
+            PaymentMethod.VIETQR -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Số tiền cần nhận", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    MoneyText(total, style = MaterialTheme.typography.titleLarge)
+                }
+                Spacer(Modifier.height(Space.sm))
+                val config = state.paymentAccount
+                if (config != null && config.enabled) {
+                    if (vietQrPayload != null) {
+                        val qrBitmap = remember(vietQrPayload) {
+                            com.quaytaphoa.app.platform.share.QrCode.bitmap(vietQrPayload, 720)
+                        }
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "Mã VietQR thanh toán",
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
+                            contentScale = ContentScale.Fit,
+                        )
+                        Spacer(Modifier.height(Space.sm))
+                    } else {
+                        Text("Đang tạo mã đơn cho VietQR…", style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(Space.sm))
+                    }
+                    Text("Ngân hàng: ${config.bankName}", style = MaterialTheme.typography.bodyLarge)
+                    Text("Chủ tài khoản: ${config.accountName}", style = MaterialTheme.typography.bodyLarge)
+                    Text("Tài khoản: ${config.maskedAccountNumber}", style = MaterialTheme.typography.bodyLarge)
+                    Text("Nội dung: ${state.reservedOrderCode ?: "Đang tạo mã đơn…"}", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(
+                        onClick = onPrintSlip,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        enabled = !state.printingSlip && vietQrPayload != null,
+                    ) { Text(if (state.printingSlip) "Đang in mã QR…" else "In mã QR cho khách") }
+                    state.slipMessage?.let {
+                        Spacer(Modifier.height(Space.sm))
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(Space.sm))
+                    Text(
+                        "Khách quét mã bằng app ngân hàng. Mã đã gồm đúng số tiền và mã đơn để đối soát. Khi tiền về, bấm \"Đã nhận tiền\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "Chưa cấu hình tài khoản nhận VietQR. Chủ quầy vào Cài đặt → Thanh toán VietQR để thêm ngân hàng và số tài khoản, hoặc chọn Chuyển khoản thủ công.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(Space.sm))
+                Text(
+                    "VietQR được tạo offline trên máy. Ứng dụng không xác minh giao dịch ngân hàng; chỉ bấm \"Đã nhận tiền\" khi đã kiểm tra và nhận đủ tiền.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             PaymentMethod.TRANSFER -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Số tiền cần nhận", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     MoneyText(total, style = MaterialTheme.typography.titleLarge)
                 }
                 Spacer(Modifier.height(Space.sm))
+                state.reservedOrderCode?.let {
+                    Text("Nội dung chuyển khoản: $it", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(Space.sm))
+                }
                 Text(
                     "Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -263,12 +373,13 @@ fun CheckoutScreen(
         PrimaryButton(
             text = when {
                 state.saving -> "Đang lưu đơn…"
-                state.method == PaymentMethod.TRANSFER -> "Đã nhận tiền — lưu đơn · ${Money.format(total)}"
+                state.method.isBankTransfer -> "Đã nhận tiền — lưu đơn · ${Money.format(total)}"
                 else -> "Lưu đơn · ${Money.format(total)}"
             },
             onClick = onConfirm,
             modifier = Modifier.fillMaxWidth(),
-            enabled = !state.saving && lines.isNotEmpty(),
+            enabled = !state.saving && lines.isNotEmpty() &&
+                (state.method != PaymentMethod.VIETQR || state.paymentAccount?.enabled == true),
         )
         Spacer(Modifier.height(Space.md))
         TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -306,8 +417,28 @@ fun BillScreen(
 
         SectionCard(Modifier.fillMaxWidth()) {
             Text(shop.name.uppercase(), style = MaterialTheme.typography.titleMedium)
-            Text("Phiếu ${order.receiptNumber}", style = MaterialTheme.typography.bodyMedium)
+            shop.address?.takeIf { it.isNotEmpty() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            shop.phone?.takeIf { it.isNotEmpty() }?.let {
+                Text("Điện thoại: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("Mã đơn ${order.displayOrderCode}", style = MaterialTheme.typography.bodyMedium)
             Text(receipt.dateTimeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(receipt.counterName ?: "Quầy ${order.counterCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row {
+                Text("Khách hàng", Modifier.weight(1f))
+                Text(order.customerName ?: "Khách lẻ")
+            }
+            order.customerPhone?.takeIf { it.isNotEmpty() }?.let {
+                Row {
+                    Text("SĐT khách", Modifier.weight(1f))
+                    Text(it)
+                }
+            }
+            order.customerNote?.takeIf { it.isNotEmpty() }?.let {
+                Text("Ghi chú: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (order.status == OrderStatus.CANCELLED) {
                 Spacer(Modifier.height(Space.sm))
                 StatusChip("ĐƠN ĐÃ HỦY", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
@@ -320,6 +451,9 @@ fun BillScreen(
                 Row(Modifier.padding(vertical = Space.xs)) {
                     Column(Modifier.weight(1f)) {
                         Text("${line.productNameSnapshot} x${line.quantity}", style = MaterialTheme.typography.bodyLarge)
+                        line.barcodeSnapshot?.takeIf { it.isNotEmpty() }?.let {
+                            Text("Mã: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(Money.format(line.unitPriceVnd), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     MoneyText(line.lineTotalVnd, style = MaterialTheme.typography.bodyLarge)
@@ -352,7 +486,51 @@ fun BillScreen(
                         MoneyText(order.changeVnd ?: 0)
                     }
                 }
-                PaymentMethod.TRANSFER -> Text("Chuyển khoản (đã nhận đủ)", style = MaterialTheme.typography.bodyMedium)
+                PaymentMethod.TRANSFER, PaymentMethod.VIETQR -> {
+                    Row {
+                        Text("Thanh toán", Modifier.weight(1f))
+                        Text(order.paymentMethod.displayName)
+                    }
+                    order.paymentBankName?.takeIf { it.isNotEmpty() }?.let {
+                        Row {
+                            Text("Ngân hàng nhận", Modifier.weight(1f))
+                            Text(it)
+                        }
+                    }
+                    order.paymentAccountName?.takeIf { it.isNotEmpty() }?.let {
+                        Row {
+                            Text("Chủ tài khoản", Modifier.weight(1f))
+                            Text(it)
+                        }
+                    }
+                    order.paymentAccountLast4?.takeIf { it.isNotEmpty() }?.let {
+                        Row {
+                            Text("Tài khoản nhận", Modifier.weight(1f))
+                            Text("••••$it")
+                        }
+                    }
+                    Text(
+                        "Nội dung chuyển khoản: ${order.paymentReference ?: order.displayOrderCode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    order.vietQrPayload?.takeIf { it.isNotEmpty() }?.let { payload ->
+                        Spacer(Modifier.height(Space.sm))
+                        val qrBitmap = remember(payload) { com.quaytaphoa.app.platform.share.QrCode.bitmap(payload, 660) }
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "VietQR của đơn này",
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
+                            contentScale = ContentScale.Fit,
+                        )
+                        Text(
+                            "VietQR của đơn này",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(Space.md))
             Text("Cảm ơn quý khách!", style = MaterialTheme.typography.bodyMedium)
@@ -414,6 +592,11 @@ fun BillScreen(
             onClick = { ShareHelper.shareReceiptPng(context, receipt) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) { Text("Chia sẻ ảnh phiếu (PNG)") }
+        Spacer(Modifier.height(Space.md))
+        OutlinedButton(
+            onClick = { ShareHelper.shareReceiptPdf(context, receipt) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) { Text("Chia sẻ phiếu PDF") }
         Spacer(Modifier.height(Space.md))
         PrimaryButton("Đơn mới", onNewOrder, Modifier.fillMaxWidth())
         Spacer(Modifier.height(Space.sm))

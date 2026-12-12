@@ -138,8 +138,27 @@ object ShareHelper {
 
     fun shareReceiptPng(context: Context, receipt: Receipt) {
         val bitmap = BitmapReceiptRenderer.render(receipt, paperWidthMm = 80)
-        val file = writePng(context, bitmap, "phieu-${receipt.receiptNumber}.png")
+        val file = writePng(context, bitmap, "phieu-${receipt.orderCode}.png")
         shareFile(context, file, "image/png", "Chia sẻ phiếu bán hàng")
+    }
+
+    /** PDF phiếu khổ 420pt, chiều cao theo nội dung; layout đã xuống dòng nên không cắt số tiền. */
+    fun shareReceiptPdf(context: Context, receipt: Receipt) {
+        val bitmap = BitmapReceiptRenderer.render(receipt, paperWidthMm = 80)
+        val pageWidth = 420
+        val pageHeight = maxOf(320, bitmap.height * pageWidth / maxOf(1, bitmap.width))
+        val document = android.graphics.pdf.PdfDocument()
+        val page = document.startPage(
+            android.graphics.pdf.PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create(),
+        )
+        page.canvas.drawColor(android.graphics.Color.WHITE)
+        page.canvas.drawBitmap(bitmap, null, android.graphics.RectF(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat()), null)
+        document.finishPage(page)
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val file = File(dir, "phieu-${receipt.orderCode}.pdf")
+        FileOutputStream(file).use { document.writeTo(it) }
+        document.close()
+        shareFile(context, file, "application/pdf", "Chia sẻ phiếu PDF")
     }
 
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {

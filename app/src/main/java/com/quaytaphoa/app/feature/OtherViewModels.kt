@@ -267,6 +267,30 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         return result
     }
 
+    suspend fun paymentAccount(shopId: String): PaymentAccountConfig? =
+        container.shops.paymentAccount(shopId)
+
+    suspend fun savePaymentAccount(config: PaymentAccountConfig, role: Role): DomainResult<Unit> {
+        if (role == Role.STAFF) return DomainResult.Err(DomainError.PERMISSION_DENIED)
+        val result = container.shops.savePaymentAccount(config)
+        if (result is DomainResult.Ok) _message.value = "Đã lưu tài khoản VietQR. Màn thanh toán sẽ hiện mã theo từng đơn."
+        return result
+    }
+
+    suspend fun deletePaymentAccount(shopId: String, role: Role): DomainResult<Unit> {
+        if (role == Role.STAFF) return DomainResult.Err(DomainError.PERMISSION_DENIED)
+        container.shops.deletePaymentAccount(shopId)
+        _message.value = "Đã xóa cấu hình VietQR khỏi cửa hàng này."
+        return DomainResult.Ok(Unit)
+    }
+
+    suspend fun saveShopProfile(shopId: String, name: String, address: String?, phone: String?, role: Role): DomainResult<Unit> {
+        if (role == Role.STAFF) return DomainResult.Err(DomainError.PERMISSION_DENIED)
+        val result = container.shops.updateShopProfile(shopId, name, address, phone)
+        if (result is DomainResult.Ok) _message.value = "Đã lưu thông tin cửa hàng. Phiếu và PDF mới sẽ hiện thông tin này."
+        return result
+    }
+
     suspend fun printOrder(orderId: String, profile: PrinterProfile): PrintOutcome =
         container.printService.printOrder(orderId, profile)
 

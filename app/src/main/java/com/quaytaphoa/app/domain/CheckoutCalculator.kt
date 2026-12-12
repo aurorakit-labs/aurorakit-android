@@ -48,7 +48,7 @@ object CheckoutCalculator {
                 if (received < total) return DomainResult.Err(DomainError.INSUFFICIENT_CASH)
                 DomainResult.Ok(Totals(subtotal, discountVnd, total, received - total))
             }
-            PaymentMethod.TRANSFER -> {
+            PaymentMethod.TRANSFER, PaymentMethod.VIETQR -> {
                 if (!transferConfirmed) return DomainResult.Err(DomainError.TRANSFER_NOT_CONFIRMED)
                 DomainResult.Ok(Totals(subtotal, discountVnd, total, null))
             }

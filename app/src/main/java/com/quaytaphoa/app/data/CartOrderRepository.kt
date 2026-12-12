@@ -29,7 +29,48 @@ class CartRepository(private val db: AppDatabase) {
 
     /** Cart changed -> a new checkout attempt is required (domain-v1 section 5). */
     private suspend fun invalidateAttempt(cartId: String) {
-        db.cartDao().setCheckoutAttempt(cartId, null, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        db.cartDao().setCheckoutAttempt(cartId, null, now)
+        // Mã đơn giữ trước cũng hết hiệu lực; số thứ tự đã cấp không tái sử dụng.
+        db.cartDao().setReservation(cartId, null, null, null, null, now)
+    }
+
+    suspend fun cart(shopId: String, deviceId: String): CartEntity? = db.cartDao().cart(shopId, deviceId)
+
+    /** Giữ mã đơn trước khi khách quét VietQR. Mã gắn với giỏ hiện tại; giỏ đổi thì giữ mã mới. */
+    suspend fun reserveOrderCode(shop: Shop, deviceId: String, counterCode: String): DomainResult<OrderReservation> {
+        val cartId = cartId(shop.id, deviceId)
+        if (db.cartDao().lines(cartId).isEmpty()) return DomainResult.Err(DomainError.EMPTY_CART)
+        val businessDate = BusinessDate.today(shop.timezone)
+        val counter = OrderCode.normalizedCounterCode(counterCode)
+        return db.withTransaction {
+            val cart = db.cartDao().cart(shop.id, deviceId)
+            if (cart != null && cart.reservedOrderCode != null &&
+                cart.reservedBusinessDate == businessDate && cart.reservedCounterCode == counter
+            ) {
+                return@withTransaction DomainResult.Ok(
+                    OrderReservation(cart.reservedOrderCode, counter, cart.reservedDailySequence ?: 1, businessDate),
+                )
+            }
+            if (cart?.checkoutAttemptId == null) {
+                db.cartDao().setCheckoutAttempt(cartId, UUID.randomUUID().toString(), System.currentTimeMillis())
+            }
+            val reservation = allocateReservation(shop.id, deviceId, counter, businessDate)
+            db.cartDao().setReservation(
+                cartId, reservation.orderCode, reservation.counterCode,
+                reservation.dailySequence, reservation.businessDate, System.currentTimeMillis(),
+            )
+            DomainResult.Ok(reservation)
+        }
+    }
+
+    /** Cấp số thứ tự kế tiếp cho (shop, device, businessDate) từ app_state; gọi trong transaction. */
+    suspend fun allocateReservation(shopId: String, deviceId: String, counterCode: String, businessDate: String): OrderReservation {
+        val counter = OrderCode.normalizedCounterCode(counterCode)
+        val key = "order_seq:$shopId:$deviceId:$businessDate"
+        val next = (db.appStateDao().get(key)?.toLongOrNull() ?: 0L) + 1
+        db.appStateDao().put(AppStateEntity(key, next.toString()))
+        return OrderReservation(OrderCode.make(businessDate, counter, next), counter, next, businessDate)
     }
 
     fun observeLines(shopId: String, deviceId: String): Flow<List<CartLine>> =
@@ -93,6 +134,11 @@ class OrderRepository(
         cashReceivedVnd: Long?,
         transferConfirmed: Boolean,
         isStaffDevice: Boolean,
+        counterCode: String = "Q01",
+        customerName: String? = null,
+        customerPhone: String? = null,
+        customerNote: String? = null,
+        paymentAccount: PaymentAccountConfig? = null,
     ): DomainResult<Order> {
         val attemptId = carts.checkoutAttemptId(shop.id, deviceId)
         // Idempotency: same attempt already committed -> return that order.
@@ -104,6 +150,13 @@ class OrderRepository(
             is DomainResult.Ok -> r.value
             is DomainResult.Err -> return r
         }
+        val phone = when (val r = CustomerInfoValidator.normalizedPhone(customerPhone)) {
+            is DomainResult.Ok -> r.value
+            is DomainResult.Err -> return r
+        }
+        if (paymentMethod == PaymentMethod.VIETQR && (paymentAccount == null || !paymentAccount.enabled)) {
+            return DomainResult.Err(DomainError.PAYMENT_ACCOUNT_MISSING)
+        }
         val now = System.currentTimeMillis()
         val businessDate = BusinessDate.of(now, shop.timezone)
         val orderId = UUID.randomUUID().toString()
@@ -111,18 +164,55 @@ class OrderRepository(
             db.withTransaction {
                 // Re-check inside the transaction (double-tap race).
                 db.orderDao().byCheckoutAttempt(attemptId)?.let { return@withTransaction loadOrder(it.id) }
-                val receiptNumber = nextReceiptNumber(shop.id, businessDate)
+                val counter = OrderCode.normalizedCounterCode(counterCode)
+                val cart = carts.cart(shop.id, deviceId)
+                val reservation = if (cart != null && cart.reservedOrderCode != null &&
+                    cart.reservedBusinessDate == businessDate && cart.reservedCounterCode == counter
+                ) {
+                    OrderReservation(cart.reservedOrderCode, counter, cart.reservedDailySequence ?: 1, businessDate)
+                } else {
+                    carts.allocateReservation(shop.id, deviceId, counter, businessDate)
+                }
+                var vietQrPayload: String? = null
+                var paymentBankName: String? = null
+                var paymentAccountName: String? = null
+                var paymentAccountLast4: String? = null
+                if (paymentMethod == PaymentMethod.VIETQR) {
+                    val config = paymentAccount!!
+                    vietQrPayload = when (val r = VietQR.payload(config, totals.totalVnd, reservation.orderCode)) {
+                        is DomainResult.Ok -> r.value
+                        is DomainResult.Err -> throw IllegalStateException(r.error.code)
+                    }
+                    paymentBankName = config.normalized.bankName
+                    paymentAccountName = config.normalized.accountName
+                    paymentAccountLast4 = config.normalized.accountLast4
+                } else if (paymentMethod == PaymentMethod.TRANSFER && paymentAccount?.enabled == true) {
+                    paymentBankName = paymentAccount.normalized.bankName
+                    paymentAccountName = paymentAccount.normalized.accountName
+                    paymentAccountLast4 = paymentAccount.normalized.accountLast4
+                }
                 val entity = OrderEntity(
                     id = orderId, shopId = shop.id, deviceId = deviceId,
-                    receiptNumber = receiptNumber, status = "paid",
+                    receiptNumber = reservation.orderCode, status = "paid",
                     subtotalVnd = totals.subtotalVnd, discountVnd = totals.discountVnd,
                     totalVnd = totals.totalVnd,
-                    paymentMethod = if (paymentMethod == PaymentMethod.TRANSFER) "transfer" else "cash",
+                    paymentMethod = paymentMethod.toStorage(),
                     cashReceivedVnd = if (paymentMethod == PaymentMethod.CASH) cashReceivedVnd else null,
                     changeVnd = totals.changeVnd,
                     checkoutAttemptId = attemptId, createdAtUtc = now,
                     businessDate = businessDate,
                     syncState = if (isStaffDevice) "PENDING_SEND" else "LOCAL_ONLY",
+                    orderCode = reservation.orderCode,
+                    counterCode = reservation.counterCode,
+                    dailySequence = reservation.dailySequence,
+                    customerName = CustomerInfoValidator.normalizedName(customerName),
+                    customerPhone = phone,
+                    customerNote = CustomerInfoValidator.normalizedNote(customerNote),
+                    paymentReference = if (paymentMethod.isBankTransfer) reservation.orderCode else null,
+                    vietQrPayload = vietQrPayload,
+                    paymentBankName = paymentBankName,
+                    paymentAccountName = paymentAccountName,
+                    paymentAccountLast4 = paymentAccountLast4,
                 )
                 db.orderDao().insertOrder(entity)
                 val lineEntities = lines.map { line ->
@@ -147,6 +237,7 @@ class OrderRepository(
                 val cartId = carts.cartId(shop.id, deviceId)
                 db.cartDao().clearLines(cartId)
                 db.cartDao().setCheckoutAttempt(cartId, null, now)
+                db.cartDao().setReservation(cartId, null, null, null, null, now)
                 loadOrder(orderId)
             }
         } catch (e: Exception) {
@@ -158,13 +249,67 @@ class OrderRepository(
         return DomainResult.Ok(order)
     }
 
-    private suspend fun nextReceiptNumber(shopId: String, businessDate: String): String {
-        val key = "receipt_seq:$shopId:$businessDate"
-        val current = db.appStateDao().get(key)?.toIntOrNull() ?: 0
-        val next = current + 1
-        db.appStateDao().put(AppStateEntity(key, next.toString()))
-        val compactDate = businessDate.replace("-", "")
-        return "HD$compactDate-${next.toString().padStart(4, '0')}"
+    /** Phiếu thanh toán QR in trước khi lưu đơn: dùng mã đơn đã giữ, chưa ghi lịch sử/doanh thu. */
+    suspend fun paymentSlip(
+        shop: Shop,
+        deviceId: String,
+        counterCode: String,
+        discountVnd: Long,
+        customerName: String?,
+        customerPhone: String?,
+        customerNote: String?,
+        paymentAccount: PaymentAccountConfig?,
+    ): DomainResult<Receipt> {
+        if (paymentAccount == null || !paymentAccount.enabled) {
+            return DomainResult.Err(DomainError.PAYMENT_ACCOUNT_MISSING)
+        }
+        val reservation = when (val r = carts.reserveOrderCode(shop, deviceId, counterCode)) {
+            is DomainResult.Ok -> r.value
+            is DomainResult.Err -> return r
+        }
+        val lines = carts.lines(shop.id, deviceId)
+        val totals = when (val r = CheckoutCalculator.validate(lines, discountVnd, PaymentMethod.VIETQR, null, true)) {
+            is DomainResult.Ok -> r.value
+            is DomainResult.Err -> return r
+        }
+        val phone = when (val r = CustomerInfoValidator.normalizedPhone(customerPhone)) {
+            is DomainResult.Ok -> r.value
+            is DomainResult.Err -> return r
+        }
+        val payload = when (val r = VietQR.payload(paymentAccount, totals.totalVnd, reservation.orderCode)) {
+            is DomainResult.Ok -> r.value
+            is DomainResult.Err -> return r
+        }
+        val now = System.currentTimeMillis()
+        return DomainResult.Ok(
+            Receipt(
+                shopName = shop.name,
+                receiptNumber = reservation.orderCode,
+                orderId = carts.checkoutAttemptId(shop.id, deviceId),
+                dateTimeText = BusinessDate.formatDisplayDateTime(now, shop.timezone),
+                lines = lines.map { ReceiptLine(it.productNameSnapshot, it.quantity, it.unitPriceVndSnapshot, it.lineTotalVnd, it.barcodeSnapshot) },
+                subtotalVnd = totals.subtotalVnd,
+                discountVnd = totals.discountVnd,
+                totalVnd = totals.totalVnd,
+                paymentMethod = PaymentMethod.VIETQR,
+                cashReceivedVnd = null,
+                changeVnd = null,
+                isCancelled = false,
+                cancellationReason = null,
+                shopAddress = shop.address,
+                shopPhone = shop.phone,
+                counterName = "Quầy ${reservation.counterCode} (máy này)",
+                customerName = CustomerInfoValidator.normalizedName(customerName),
+                customerPhone = phone,
+                customerNote = CustomerInfoValidator.normalizedNote(customerNote),
+                paymentReference = reservation.orderCode,
+                vietQrPayload = payload,
+                paymentBankName = paymentAccount.normalized.bankName,
+                paymentAccountName = paymentAccount.normalized.accountName,
+                paymentAccountLast4 = paymentAccount.normalized.accountLast4,
+                isPaymentSlip = true,
+            ),
+        )
     }
 
     suspend fun loadOrder(orderId: String): Order? {
@@ -206,18 +351,40 @@ class OrderRepository(
             return false
         }
         db.withTransaction {
+            // Phòng thủ cuối: mã đơn trùng với đơn khác (thiết bị sao chép) -> gắn hậu tố đối soát.
+            var orderCode = order.displayOrderCode
+            if (db.orderDao().byOrderCode(order.shopId, orderCode, order.id) != null) {
+                val suffix = order.id.replace("-", "").take(4).uppercase()
+                orderCode = "$orderCode-R$suffix"
+            }
             db.orderDao().insertOrder(
                 OrderEntity(
                     id = order.id, shopId = order.shopId, deviceId = order.deviceId,
-                    receiptNumber = order.receiptNumber,
+                    receiptNumber = orderCode,
                     status = if (order.status == OrderStatus.CANCELLED) "cancelled" else "paid",
                     subtotalVnd = order.subtotalVnd, discountVnd = order.discountVnd, totalVnd = order.totalVnd,
-                    paymentMethod = if (order.paymentMethod == PaymentMethod.TRANSFER) "transfer" else "cash",
+                    paymentMethod = order.paymentMethod.toStorage(),
                     cashReceivedVnd = order.cashReceivedVnd, changeVnd = order.changeVnd,
                     checkoutAttemptId = order.checkoutAttemptId, createdAtUtc = order.createdAtUtc,
                     businessDate = order.businessDate, syncState = "ACKED",
+                    orderCode = orderCode,
+                    counterCode = order.counterCode,
+                    dailySequence = order.dailySequence,
+                    customerName = order.customerName,
+                    customerPhone = order.customerPhone,
+                    customerNote = order.customerNote,
+                    paymentReference = order.paymentReference,
+                    vietQrPayload = order.vietQrPayload,
+                    paymentBankName = order.paymentBankName,
+                    paymentAccountName = order.paymentAccountName,
+                    paymentAccountLast4 = order.paymentAccountLast4,
                 ),
             )
+            val seqKey = "order_seq:${order.shopId}:${order.deviceId}:${order.businessDate}"
+            val currentSeq = db.appStateDao().get(seqKey)?.toLongOrNull() ?: 0L
+            if (order.dailySequence > currentSeq) {
+                db.appStateDao().put(AppStateEntity(seqKey, order.dailySequence.toString()))
+            }
             db.orderDao().insertLines(order.lines.map { line ->
                 OrderLineEntity(line.id, order.id, line.productId, line.productNameSnapshot, line.barcodeSnapshot, line.unitPriceVnd, line.quantity, line.lineTotalVnd)
             })

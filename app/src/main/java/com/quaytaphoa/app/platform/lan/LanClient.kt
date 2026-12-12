@@ -222,7 +222,7 @@ class LanClient(
             when (envelope.messageType) {
                 "error" -> throw LanException(envelope.payload.optString("code"), envelope.payload.optString("message"))
                 "catalog_snapshot", "catalog_delta" -> applyCatalog(envelope)
-                "hello" -> Unit
+                "hello" -> applySyncInfo(envelope)
             }
         }
     }
@@ -252,15 +252,64 @@ class LanClient(
         }
     }
 
+    /** Áp hồ sơ shop, mã quầy và tài khoản VietQR máy chủ gửi kèm (lan-v1 mục 10). */
+    private suspend fun applySyncInfo(envelope: LanEnvelope) {
+        val shopId = envelope.shopId
+        val profile = envelope.payload.optJSONObject("shopProfile")
+        val existing = db.shopDao().byId(shopId)
+        if (existing != null && profile != null) {
+            db.shopDao().upsert(
+                existing.copy(
+                    name = profile.optString("name", existing.name),
+                    timezone = profile.optString("timezone", existing.timezone),
+                    address = profile.optString("address").takeIf { it.isNotEmpty() },
+                    phone = profile.optString("phone").takeIf { it.isNotEmpty() },
+                    updatedAtUtc = System.currentTimeMillis(),
+                ),
+            )
+        }
+        val counterCode = envelope.payload.optString("counterCode")
+        if (counterCode.isNotEmpty()) {
+            db.appStateDao().put(
+                com.quaytaphoa.app.data.db.AppStateEntity(
+                    "counter_code:$shopId",
+                    com.quaytaphoa.app.domain.OrderCode.normalizedCounterCode(counterCode),
+                ),
+            )
+        }
+        if (envelope.payload.optBoolean("includesPaymentAccount", false)) {
+            val account = LanPayloads.paymentAccountFromJson(envelope.payload.optJSONObject("paymentAccount"))
+            if (account != null) {
+                val normalized = account.normalized.copy(shopId = shopId)
+                if (normalized.validate() == null) {
+                    db.paymentAccountDao().upsert(
+                        com.quaytaphoa.app.data.db.PaymentAccountEntity(
+                            normalized.shopId, normalized.bankBin, normalized.bankName,
+                            normalized.accountNumber, normalized.accountName,
+                            normalized.enabled, normalized.updatedAtUtc,
+                        ),
+                    )
+                }
+            } else {
+                db.paymentAccountDao().deleteByShop(shopId)
+            }
+        }
+    }
+
     private suspend fun applyCatalog(envelope: LanEnvelope) {
         val shopId = envelope.shopId
         // Ensure the shop row exists locally (staff mirror of host shop).
         if (db.shopDao().byId(shopId) == null) {
             val now = System.currentTimeMillis()
+            val profileName = envelope.payload.optJSONObject("shopProfile")?.optString("name")
             db.shopDao().upsert(
-                com.quaytaphoa.app.data.db.ShopEntity(shopId, "Cửa hàng đã ghép", com.quaytaphoa.app.domain.DEFAULT_TIMEZONE, 0, now, now),
+                com.quaytaphoa.app.data.db.ShopEntity(
+                    shopId, profileName?.takeIf { it.isNotEmpty() } ?: "Cửa hàng đã ghép",
+                    com.quaytaphoa.app.domain.DEFAULT_TIMEZONE, 0, now, now,
+                ),
             )
         }
+        applySyncInfo(envelope)
         db.withTransaction {
             when (envelope.messageType) {
                 "catalog_snapshot" -> {

@@ -151,7 +151,13 @@ class LanTransport : PrintTransport {
     }
 }
 
-data class DiscoveredPrinter(val name: String, val address: String, val transport: PrinterTransport, val bonded: Boolean)
+data class DiscoveredPrinter(
+    val name: String,
+    val address: String,
+    val transport: PrinterTransport,
+    val bonded: Boolean,
+    val isEmulator: Boolean = false,
+)
 
 /**
  * PrintService: creates print jobs (queued -> sending -> sent/failed/unknown),
@@ -175,7 +181,7 @@ class PrintService(
             com.quaytaphoa.app.data.db.PrinterProfileEntity(
                 profile.id, profile.shopId, profile.displayName, profile.paperWidthMm,
                 profile.transport.name, profile.address, profile.modelName,
-                profile.useBitmapFallback, profile.autoPrint,
+                profile.useBitmapFallback, profile.autoPrint, profile.isEmulator,
             ),
         )
     }
@@ -194,18 +200,37 @@ class PrintService(
         return executeJob(job, ReceiptFactory.fromOrder(order, shop), profile)
     }
 
-    suspend fun printTest(profile: PrinterProfile, shopName: String): PrintOutcome {
-        val now = System.currentTimeMillis()
-        val receipt = com.quaytaphoa.app.domain.Receipt(
-            shopName = shopName, receiptNumber = "TEST", orderId = "test",
-            dateTimeText = com.quaytaphoa.app.domain.BusinessDate.formatDisplayDateTime(now, com.quaytaphoa.app.domain.DEFAULT_TIMEZONE),
-            lines = listOf(com.quaytaphoa.app.domain.ReceiptLine("In thử — Mì Hảo Hảo", 1, 4_500, 4_500)),
-            subtotalVnd = 4_500, discountVnd = 0, totalVnd = 4_500,
-            paymentMethod = com.quaytaphoa.app.domain.PaymentMethod.CASH,
-            cashReceivedVnd = 5_000, changeVnd = 500, isCancelled = false, cancellationReason = null,
-        )
+    /** In một phiếu bất kỳ (gồm phiếu thanh toán QR trước khi lưu đơn) không tạo print job gắn đơn. */
+    suspend fun printReceipt(receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome {
         val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
         return sendBytes(profile, bytes)
+    }
+
+    suspend fun printTest(profile: PrinterProfile, shopName: String): PrintOutcome {
+        val now = System.currentTimeMillis()
+        val businessDate = com.quaytaphoa.app.domain.BusinessDate.of(now, com.quaytaphoa.app.domain.DEFAULT_TIMEZONE)
+        val orderCode = com.quaytaphoa.app.domain.OrderCode.make(businessDate, "Q01", 1)
+        val receipt = com.quaytaphoa.app.domain.Receipt(
+            shopName = shopName, receiptNumber = orderCode, orderId = "test",
+            dateTimeText = com.quaytaphoa.app.domain.BusinessDate.formatDisplayDateTime(now, com.quaytaphoa.app.domain.DEFAULT_TIMEZONE),
+            lines = listOf(
+                com.quaytaphoa.app.domain.ReceiptLine("Mì Hảo Hảo", 5, 4_500, 22_500, "000001"),
+                com.quaytaphoa.app.domain.ReceiptLine("Coca-Cola", 2, 10_000, 20_000, "000002"),
+                com.quaytaphoa.app.domain.ReceiptLine("Oreo", 1, 15_000, 15_000, "000003"),
+            ),
+            subtotalVnd = 57_500, discountVnd = 2_500, totalVnd = 55_000,
+            paymentMethod = com.quaytaphoa.app.domain.PaymentMethod.VIETQR,
+            cashReceivedVnd = null, changeVnd = null, isCancelled = false, cancellationReason = null,
+            counterName = "Quầy Q01 (máy này)",
+            customerName = "Khách in thử",
+            paymentReference = "IN-THU-MAY-IN",
+            vietQrPayload = "QUAYTAPHOA-TEST-PRINT",
+            paymentBankName = "Máy in thử",
+            paymentAccountName = "QUAY TAP HOA",
+            paymentAccountLast4 = "0000",
+            isPaymentSlip = true,
+        )
+        return printReceipt(receipt, profile)
     }
 
     private suspend fun executeJob(job: PrintJobEntity, receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome {
