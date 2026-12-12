@@ -173,8 +173,13 @@ object ReceiptLayout {
             " ".repeat(maxOf(0, (width - line.length) / 2)) + line
         }
         fun row(left: String, right: String): List<String> {
-            if (right.length >= width) return wrap(left, width) + right
-            val leftWidth = maxOf(8, width - right.length - 1)
+            if (right.length + 1 + 10 > width) {
+                // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải.
+                return wrap(left, width) + wrap(right, width).map { line ->
+                    " ".repeat(maxOf(0, width - line.length)) + line
+                }
+            }
+            val leftWidth = width - right.length - 1
             val lines = wrap(left, leftWidth).toMutableList()
             if (lines.isEmpty()) lines += ""
             val last = lines.removeAt(lines.lastIndex)
@@ -248,8 +253,14 @@ object BitmapReceiptRenderer {
                 is ReceiptBlock.Wrapped -> wrap(block.text, paints.getValue(block.style), contentWidth).size * lineHeight(block.style)
                 is ReceiptBlock.Row -> {
                     val paint = paints.getValue(block.style)
-                    val leftWidth = maxOf(40f, contentWidth - paint.measureText(block.right) - 12f)
-                    wrap(block.left, paint, leftWidth).size * lineHeight(block.style)
+                    val rightWidth = paint.measureText(block.right)
+                    if (rightWidth + 12f + 90f > contentWidth) {
+                        (wrap(block.left, paint, contentWidth).size +
+                            wrap(block.right, paint, contentWidth).size) * lineHeight(block.style)
+                    } else {
+                        val leftWidth = contentWidth - rightWidth - 12f
+                        wrap(block.left, paint, leftWidth).size * lineHeight(block.style)
+                    }
                 }
                 ReceiptBlock.Divider -> lineHeight(ReceiptStyle.BODY) * 0.75f
                 is ReceiptBlock.Qr -> qrSize + lineHeight(ReceiptStyle.SMALL)
@@ -280,14 +291,26 @@ object BitmapReceiptRenderer {
                 is ReceiptBlock.Row -> {
                     val paint = paints.getValue(block.style)
                     val rightWidth = paint.measureText(block.right)
-                    val leftWidth = maxOf(40f, contentWidth - rightWidth - 12f)
-                    val lines = wrap(block.left, paint, leftWidth)
-                    val rowTop = y
-                    for (line in lines) {
-                        canvas.drawText(line, padding, y + paint.textSize, paint)
-                        y += lineHeight(block.style)
+                    if (rightWidth + 12f + 90f > contentWidth) {
+                        // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải, không cắt mép.
+                        for (line in wrap(block.left, paint, contentWidth)) {
+                            canvas.drawText(line, padding, y + paint.textSize, paint)
+                            y += lineHeight(block.style)
+                        }
+                        for (line in wrap(block.right, paint, contentWidth)) {
+                            canvas.drawText(line, width - padding - paint.measureText(line), y + paint.textSize, paint)
+                            y += lineHeight(block.style)
+                        }
+                    } else {
+                        val leftWidth = contentWidth - rightWidth - 12f
+                        val lines = wrap(block.left, paint, leftWidth)
+                        val rowTop = y
+                        for (line in lines) {
+                            canvas.drawText(line, padding, y + paint.textSize, paint)
+                            y += lineHeight(block.style)
+                        }
+                        canvas.drawText(block.right, width - padding - rightWidth, rowTop + paint.textSize, paint)
                     }
-                    canvas.drawText(block.right, width - padding - rightWidth, rowTop + paint.textSize, paint)
                 }
                 ReceiptBlock.Divider -> {
                     val paint = paints.getValue(ReceiptStyle.BODY)
