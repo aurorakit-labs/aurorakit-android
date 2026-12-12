@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.quaytaphoa.app.designsystem.dismissKeyboardOnTap
 import com.quaytaphoa.app.designsystem.PrimaryButton
 import com.quaytaphoa.app.designsystem.QthTextField
+import com.quaytaphoa.app.designsystem.SectionCard
 import com.quaytaphoa.app.designsystem.Space
 import com.quaytaphoa.app.domain.DomainResult
 import com.quaytaphoa.app.domain.Role
@@ -55,6 +56,8 @@ fun CreateShopScreen(
     onCreate: suspend (String, Boolean) -> DomainResult<*>,
     onCreated: () -> Unit,
     onBack: (() -> Unit)? = null,
+    proLimitReached: Boolean = false,
+    onOpenPro: (() -> Unit)? = null,
 ) {
     var name by remember { mutableStateOf("") }
     var useDemo by remember { mutableStateOf(false) }
@@ -72,6 +75,21 @@ fun CreateShopScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (proLimitReached) {
+            Spacer(Modifier.height(Space.md))
+            SectionCard(Modifier.fillMaxWidth()) {
+                Text(
+                    "Bạn đang dùng bản miễn phí với 1 cửa hàng. Thêm cửa hàng nữa cần gói Pro Lifetime.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (onOpenPro != null) {
+                    Spacer(Modifier.height(Space.sm))
+                    OutlinedButton(onClick = onOpenPro, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Xem gói Pro")
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(Space.xl))
         QthTextField(
             label = "Tên cửa hàng",
@@ -112,7 +130,7 @@ fun CreateShopScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !saving,
+            enabled = !saving && !proLimitReached,
         )
         if (onBack != null) {
             Spacer(Modifier.height(Space.md))

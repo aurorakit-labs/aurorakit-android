@@ -208,6 +208,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         }
                     },
                     onBack = { navController.popBackStack() },
+                    proLimitReached = session.shops.isNotEmpty() && !session.isPro,
+                    onOpenPro = { navController.navigate(Routes.PRO) },
                 )
             }
             composable(Routes.HOME) {
