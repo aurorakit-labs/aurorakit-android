@@ -65,6 +65,7 @@ fun CreateShopScreen(
     var saving by remember { mutableStateOf(false) }
     var showProLimitDialog by remember { mutableStateOf(proLimitReached) }
     var createErrorDialog by remember { mutableStateOf<String?>(null) }
+    var isCreating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(
