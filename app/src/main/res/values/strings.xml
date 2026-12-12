@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Quầy Tạp Hóa</string>
+    <string name="widget_label">Doanh thu hôm nay</string>
+    <string name="widget_description">Doanh thu và số đơn hôm nay của cửa hàng</string>
+</resources>

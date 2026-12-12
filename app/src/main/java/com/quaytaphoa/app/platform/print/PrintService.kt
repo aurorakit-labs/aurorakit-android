@@ -1,0 +1,275 @@
+package com.quaytaphoa.app.platform.print
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.quaytaphoa.app.data.OrderRepository
+import com.quaytaphoa.app.data.ShopRepository
+import com.quaytaphoa.app.data.db.AppDatabase
+import com.quaytaphoa.app.data.db.PrintJobEntity
+import com.quaytaphoa.app.data.toDomain
+import com.quaytaphoa.app.domain.PrintJob
+import com.quaytaphoa.app.domain.PrintJobStatus
+import com.quaytaphoa.app.domain.PrinterProfile
+import com.quaytaphoa.app.domain.PrinterTransport
+import com.quaytaphoa.app.domain.ReceiptFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.net.Socket
+import java.util.UUID
+import kotlin.coroutines.resume
+
+/** SPP (RFCOMM) transport for classic Bluetooth thermal printers. */
+class SppTransport(private val context: Context) : PrintTransport {
+    override suspend fun send(address: String, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            ?: throw IOException("Thiết bị không có Bluetooth")
+        if (!adapter.isEnabled) throw IOException("Bluetooth đang tắt")
+        val device = adapter.getRemoteDevice(address)
+        val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+        var connected = false
+        try {
+            socket.connect()
+            connected = true
+            socket.outputStream.write(bytes)
+            socket.outputStream.flush()
+            // Most SPP printers give no reliable confirmation; a clean write+close
+            // is treated as sent, a mid-send failure as unknown (never auto-retry).
+            delay(300)
+            true
+        } catch (e: IOException) {
+            if (connected) false else throw e
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    companion object {
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    }
+}
+
+/** BLE GATT transport: writes to the first writable characteristic (common thermal-printer profile). */
+class BleTransport(private val context: Context) : PrintTransport {
+    override suspend fun send(address: String, bytes: ByteArray): Boolean {
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            ?: throw IOException("Thiết bị không có Bluetooth")
+        if (!adapter.isEnabled) throw IOException("Bluetooth đang tắt")
+        val device = adapter.getRemoteDevice(address)
+        return withTimeoutOrNull(30_000) {
+            suspendCancellableCoroutine { cont ->
+                var gatt: BluetoothGatt? = null
+                var offset = 0
+                var writable: BluetoothGattCharacteristic? = null
+                val callback = object : BluetoothGattCallback() {
+                    override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                        if (newState == BluetoothProfile.STATE_CONNECTED) {
+                            g.discoverServices()
+                        } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                            if (cont.isActive) cont.resume(offset > 0 && offset < bytes.size)
+                            g.close()
+                        }
+                    }
+
+                    override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                        writable = g.services.flatMap { it.characteristics }.firstOrNull { c ->
+                            (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                                (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                        }
+                        val target = writable
+                        if (target == null) {
+                            if (cont.isActive) cont.resume(false)
+                            g.disconnect()
+                            return
+                        }
+                        writeNext(g, target)
+                    }
+
+                    override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+                        val target = writable ?: return
+                        if (status != BluetoothGatt.GATT_SUCCESS) {
+                            if (cont.isActive) cont.resume(false)
+                            g.disconnect()
+                            return
+                        }
+                        writeNext(g, target)
+                    }
+
+                    fun writeNext(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+                        if (offset >= bytes.size) {
+                            if (cont.isActive) cont.resume(true)
+                            g.disconnect()
+                            return
+                        }
+                        val chunk = bytes.copyOfRange(offset, minOf(offset + 180, bytes.size))
+                        offset += chunk.size
+                        @Suppress("DEPRECATION")
+                        characteristic.value = chunk
+                        @Suppress("DEPRECATION")
+                        val ok = g.writeCharacteristic(characteristic)
+                        if (!ok && cont.isActive) cont.resume(false)
+                    }
+                }
+                gatt = device.connectGatt(context, false, callback)
+                cont.invokeOnCancellation { runCatching { gatt?.close() } }
+            }
+        } ?: false
+    }
+}
+
+/** LAN (TCP 9100) transport. */
+class LanTransport : PrintTransport {
+    override suspend fun send(address: String, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        val parts = address.split(":")
+        val host = parts[0]
+        val port = parts.getOrNull(1)?.toIntOrNull() ?: 9100
+        var connected = false
+        try {
+            Socket(host, port).use { socket ->
+                connected = true
+                socket.soTimeout = 10_000
+                socket.outputStream.write(bytes)
+                socket.outputStream.flush()
+            }
+            true
+        } catch (e: IOException) {
+            if (connected) false else throw e
+        }
+    }
+}
+
+data class DiscoveredPrinter(val name: String, val address: String, val transport: PrinterTransport, val bonded: Boolean)
+
+/**
+ * PrintService: creates print jobs (queued -> sending -> sent/failed/unknown),
+ * renders through the template and sends via the profile's transport.
+ * Reprinting always creates a NEW job for the same orderId.
+ */
+class PrintService(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val orders: OrderRepository,
+    private val shops: ShopRepository,
+) {
+    fun observeJobs(orderId: String): Flow<List<PrintJob>> =
+        db.printerDao().observeJobs(orderId).map { rows -> rows.map { it.toDomain() } }
+
+    fun observeProfiles(shopId: String): Flow<List<PrinterProfile>> =
+        db.printerDao().observeProfiles(shopId).map { rows -> rows.map { it.toDomain() } }
+
+    suspend fun saveProfile(profile: PrinterProfile) {
+        db.printerDao().upsertProfile(
+            com.quaytaphoa.app.data.db.PrinterProfileEntity(
+                profile.id, profile.shopId, profile.displayName, profile.paperWidthMm,
+                profile.transport.name, profile.address, profile.modelName,
+                profile.useBitmapFallback, profile.autoPrint,
+            ),
+        )
+    }
+
+    suspend fun deleteProfile(id: String) = db.printerDao().deleteProfile(id)
+
+    suspend fun printOrder(orderId: String, profile: PrinterProfile): PrintOutcome {
+        val order = orders.loadOrder(orderId) ?: return PrintOutcome.Failed("ORDER_NOT_FOUND", "Không tìm thấy đơn")
+        val shop = shops.shop(order.shopId) ?: return PrintOutcome.Failed("SHOP_NOT_FOUND", "Không tìm thấy cửa hàng")
+        val now = System.currentTimeMillis()
+        val job = PrintJobEntity(
+            id = UUID.randomUUID().toString(), orderId = orderId, printerProfileId = profile.id,
+            status = PrintJobStatus.QUEUED.name, createdAtUtc = now, updatedAtUtc = now, errorCode = null,
+        )
+        db.printerDao().upsertJob(job)
+        return executeJob(job, ReceiptFactory.fromOrder(order, shop), profile)
+    }
+
+    suspend fun printTest(profile: PrinterProfile, shopName: String): PrintOutcome {
+        val now = System.currentTimeMillis()
+        val receipt = com.quaytaphoa.app.domain.Receipt(
+            shopName = shopName, receiptNumber = "TEST", orderId = "test",
+            dateTimeText = com.quaytaphoa.app.domain.BusinessDate.formatDisplayDateTime(now, com.quaytaphoa.app.domain.DEFAULT_TIMEZONE),
+            lines = listOf(com.quaytaphoa.app.domain.ReceiptLine("In thử — Mì Hảo Hảo", 1, 4_500, 4_500)),
+            subtotalVnd = 4_500, discountVnd = 0, totalVnd = 4_500,
+            paymentMethod = com.quaytaphoa.app.domain.PaymentMethod.CASH,
+            cashReceivedVnd = 5_000, changeVnd = 500, isCancelled = false, cancellationReason = null,
+        )
+        val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
+        return sendBytes(profile, bytes)
+    }
+
+    private suspend fun executeJob(job: PrintJobEntity, receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome {
+        updateJob(job, PrintJobStatus.SENDING, null)
+        val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
+        val outcome = sendBytes(profile, bytes)
+        when (outcome) {
+            is PrintOutcome.Sent -> updateJob(job, PrintJobStatus.SENT, null)
+            is PrintOutcome.Unknown -> updateJob(job, PrintJobStatus.UNKNOWN, "PRINT_UNKNOWN")
+            is PrintOutcome.Failed -> updateJob(job, PrintJobStatus.FAILED, outcome.errorCode)
+        }
+        return outcome
+    }
+
+    private suspend fun sendBytes(profile: PrinterProfile, bytes: ByteArray): PrintOutcome {
+        val transport: PrintTransport = when (profile.transport) {
+            PrinterTransport.SPP -> SppTransport(context)
+            PrinterTransport.BLE -> BleTransport(context)
+            PrinterTransport.LAN -> LanTransport()
+        }
+        return try {
+            val confirmed = transport.send(profile.address, bytes)
+            if (confirmed) PrintOutcome.Sent else PrintOutcome.Unknown
+        } catch (e: SecurityException) {
+            PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth")
+        } catch (e: IOException) {
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không kết nối được máy in")
+        } catch (e: Exception) {
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định")
+        }
+    }
+
+    private suspend fun updateJob(job: PrintJobEntity, status: PrintJobStatus, errorCode: String?) {
+        db.printerDao().updateJob(job.copy(status = status.name, updatedAtUtc = System.currentTimeMillis(), errorCode = errorCode))
+    }
+
+    fun hasBluetoothPermission(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= 31) {
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun bluetoothEnabled(): Boolean {
+        val adapter: BluetoothAdapter? = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        return adapter?.isEnabled == true
+    }
+
+    /** Bonded devices as candidate printers (S22 list before scanning). */
+    fun bondedPrinters(): List<DiscoveredPrinter> {
+        if (!hasBluetoothPermission()) return emptyList()
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return emptyList()
+        return try {
+            adapter.bondedDevices.map { device: BluetoothDevice ->
+                DiscoveredPrinter(
+                    name = device.name ?: "Máy in Bluetooth",
+                    address = device.address,
+                    transport = PrinterTransport.SPP,
+                    bonded = true,
+                )
+            }
+        } catch (e: SecurityException) {
+            emptyList()
+        }
+    }
+}
