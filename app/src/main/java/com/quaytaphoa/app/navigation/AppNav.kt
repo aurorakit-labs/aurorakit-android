@@ -289,9 +289,9 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                 val existing = productList.firstOrNull { it.id == productId }
                 ProductEditScreen(
                     existing = existing,
-                    onSave = { name, price, barcode, hidden ->
+                    onSave = { name, price, barcode, hidden, description ->
                         if (shop == null) DomainResult.Err(DomainError.SHOP_NOT_FOUND)
-                        else productsVm.save(productId, shop.id, name, price, barcode, hidden)
+                        else productsVm.save(productId, shop.id, name, price, barcode, hidden, description)
                     },
                     onSaved = { navController.popBackStack() },
                     onScanBarcode = { callback ->
@@ -311,6 +311,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                 ScannerScreen(
                     cartSubtotalVnd = pos.subtotalVnd,
                     cartItemCount = pos.cartLines.sumOf { it.quantity },
+                    cartLines = pos.cartLines,
+                    onSetQuantity = { line, qty -> posVm.setQuantity(line, qty) },
                     lastScannedName = pos.lastScannedName,
                     message = pos.message,
                     unknownCode = pos.unknownCode,
@@ -332,9 +334,9 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                             posVm.addByManualCode(code, session.role)
                         }
                     },
-                    onQuickAdd = { code, name, price ->
+                    onQuickAdd = { code, name, price, description ->
                         scope.launch {
-                            when (val result = posVm.quickAddUnknown(code, name, price)) {
+                            when (val result = posVm.quickAddUnknown(code, name, price, description)) {
                                 is DomainResult.Ok -> Unit
                                 is DomainResult.Err -> posVm.clearMessage()
                             }

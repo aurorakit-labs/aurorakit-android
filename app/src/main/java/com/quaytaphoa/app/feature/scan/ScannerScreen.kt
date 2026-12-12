@@ -24,9 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.quaytaphoa.app.designsystem.LocalQthTokens
+import com.quaytaphoa.app.domain.Money
+import androidx.compose.foundation.lazy.items
 import com.quaytaphoa.app.designsystem.MoneyText
 import com.quaytaphoa.app.designsystem.PrimaryButton
 import com.quaytaphoa.app.designsystem.QthTextField
+import com.quaytaphoa.app.designsystem.dismissKeyboardOnTap
 import com.quaytaphoa.app.designsystem.Space
 import com.quaytaphoa.app.platform.camera.BarcodeAnalyzer
 import com.quaytaphoa.app.platform.camera.ScanGate
@@ -40,13 +43,15 @@ import java.util.concurrent.Executors
 fun ScannerScreen(
     cartSubtotalVnd: Long,
     cartItemCount: Int,
+    cartLines: List<com.quaytaphoa.app.domain.CartLine> = emptyList(),
+    onSetQuantity: (com.quaytaphoa.app.domain.CartLine, Int) -> Unit = { _, _ -> },
     lastScannedName: String?,
     message: String?,
     unknownCode: String?,
     canQuickAdd: Boolean,
     onBarcode: (String) -> Unit,
     onManualCode: (String) -> Unit,
-    onQuickAdd: (code: String, name: String, priceVnd: Long) -> Unit,
+    onQuickAdd: (code: String, name: String, priceVnd: Long, productDescription: String?) -> Unit,
     onDismissUnknown: () -> Unit,
     onOpenCart: () -> Unit,
     onClose: () -> Unit,
@@ -68,7 +73,7 @@ fun ScannerScreen(
     }
 
     val tokens = LocalQthTokens.current
-    Column(Modifier.fillMaxSize().background(tokens.scanZone)) {
+    Column(Modifier.fillMaxSize().dismissKeyboardOnTap().background(tokens.scanZone)) {
         Row(
             Modifier.fillMaxWidth().padding(Space.lg),
             verticalAlignment = Alignment.CenterVertically,
@@ -156,6 +161,41 @@ fun ScannerScreen(
                         Spacer(Modifier.height(Space.sm))
                         Text("Vừa thêm: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
+                    // Chỉ hiện hàng đã quét vào giỏ, không đổ toàn bộ danh mục ra màn quét.
+                    Spacer(Modifier.height(Space.md))
+                    Text("Đã quét vào giỏ", style = MaterialTheme.typography.titleMedium)
+                    if (cartLines.isEmpty()) {
+                        Text(
+                            "Chưa quét sản phẩm nào. Quét mã để thêm hàng vào giỏ.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                            items(cartLines, key = { it.id }) { line ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = Space.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(line.productNameSnapshot, style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            "${Money.format(line.unitPriceVndSnapshot)} × ${line.quantity}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    com.quaytaphoa.app.designsystem.QtyStepper(
+                                        quantity = line.quantity,
+                                        onMinus = { onSetQuantity(line, line.quantity - 1) },
+                                        onPlus = { onSetQuantity(line, line.quantity + 1) },
+                                        productName = line.productNameSnapshot,
+                                    )
+                                    MoneyText(line.lineTotalVnd, style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -166,7 +206,7 @@ fun ScannerScreen(
             code = unknownCode,
             canQuickAdd = canQuickAdd,
             onDismiss = onDismissUnknown,
-            onQuickAdd = { name, price -> onQuickAdd(unknownCode, name, price) },
+            onQuickAdd = { name, price, description -> onQuickAdd(unknownCode, name, price, description) },
         )
     }
 }
@@ -176,11 +216,14 @@ private fun UnknownCodeDialog(
     code: String,
     canQuickAdd: Boolean,
     onDismiss: () -> Unit,
-    onQuickAdd: (String, Long) -> Unit,
+    onQuickAdd: (String, Long, String?) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
     var priceText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -191,6 +234,8 @@ private fun UnknownCodeDialog(
                     Text("Thêm sản phẩm mới với mã này?", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(Space.md))
                     QthTextField("Tên sản phẩm", name, { name = it; error = null })
+                    Spacer(Modifier.height(Space.md))
+                    QthTextField("Mô tả (không bắt buộc)", description, { description = it })
                     Spacer(Modifier.height(Space.md))
                     com.quaytaphoa.app.designsystem.MoneyField("Giá bán", priceText, { priceText = it; error = null }, errorText = error)
                 }
@@ -204,7 +249,11 @@ private fun UnknownCodeDialog(
                     val price = com.quaytaphoa.app.domain.Money.parse(priceText)
                     if (name.trim().isEmpty()) error = "Hãy nhập tên sản phẩm"
                     else if (price == null || price < 0) error = "Giá không hợp lệ"
-                    else onQuickAdd(name.trim(), price)
+                    else {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                        onQuickAdd(name.trim(), price, description.trim().ifEmpty { null })
+                    }
                 }) { Text("Thêm vào giỏ") }
             }
         },

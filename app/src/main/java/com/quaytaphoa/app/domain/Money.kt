@@ -17,6 +17,16 @@ object Money {
         return (if (negative) "-" else "") + grouped + " đ"
     }
 
+    /** Định dạng ngay khi gõ: chỉ giữ chữ số, nhóm hàng nghìn, bỏ số 0 đầu. */
+    fun groupedInput(input: String): String {
+        val digits = input.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        val trimmed = digits.trimStart('0')
+        if (trimmed.isEmpty()) return "0"
+        val value = trimmed.toLongOrNull() ?: return trimmed
+        return format(value).removeSuffix(" đ")
+    }
+
     /** Parse user input: accepts digits, dots, spaces, trailing "đ"/"d". Returns null if invalid. */
     fun parse(input: String): Long? {
         val cleaned = input.trim().lowercase()

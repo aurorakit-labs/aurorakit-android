@@ -27,7 +27,7 @@ fun OrderListScreen(
     onLoadMore: () -> Unit,
     onOpen: (Order) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().dismissKeyboardOnTap()) {
         Text(
             if (isStaff) "Đơn của tôi" else "Đơn hàng",
             style = MaterialTheme.typography.headlineMedium,
@@ -113,7 +113,7 @@ fun OrderDetailScreen(
     val scope = rememberCoroutineScope()
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Chi tiết đơn", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.md))
@@ -265,7 +265,7 @@ fun RevenueScreen(
     onUpgradePro: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Doanh thu", style = MaterialTheme.typography.headlineMedium)
         Text(

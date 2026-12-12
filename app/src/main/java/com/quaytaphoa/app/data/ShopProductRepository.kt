@@ -74,6 +74,7 @@ class ProductRepository(private val db: AppDatabase, private val shops: ShopRepo
         priceVnd: Long,
         barcode: String?,
         role: Role,
+        productDescription: String? = null,
     ): DomainResult<Product> {
         if (name.trim().isEmpty()) return DomainResult.Err(DomainError.INVALID_NAME)
         if (priceVnd < 0) return DomainResult.Err(DomainError.INVALID_PRICE)
@@ -83,7 +84,8 @@ class ProductRepository(private val db: AppDatabase, private val shops: ShopRepo
         }
         val now = System.currentTimeMillis()
         val revision = shops.bumpCatalogRevision(shopId)
-        val entity = ProductEntity(UUID.randomUUID().toString(), shopId, name.trim(), priceVnd, false, revision, now, now)
+        val entity = ProductEntity(UUID.randomUUID().toString(), shopId, name.trim(), priceVnd,
+            productDescription?.trim()?.takeIf { it.isNotEmpty() }, false, revision, now, now)
         return try {
             db.withTransaction {
                 db.productDao().upsert(entity)
@@ -103,6 +105,7 @@ class ProductRepository(private val db: AppDatabase, private val shops: ShopRepo
         priceVnd: Long,
         barcode: String?,
         isHidden: Boolean,
+        productDescription: String? = null,
     ): DomainResult<Product> {
         val existing = db.productDao().byId(productId) ?: return DomainResult.Err(DomainError.PRODUCT_NOT_FOUND)
         if (name.trim().isEmpty()) return DomainResult.Err(DomainError.INVALID_NAME)
@@ -116,6 +119,7 @@ class ProductRepository(private val db: AppDatabase, private val shops: ShopRepo
         val revision = shops.bumpCatalogRevision(existing.shopId)
         val updated = existing.copy(
             name = name.trim(), priceVnd = priceVnd, isHidden = isHidden,
+            productDescription = productDescription?.trim()?.takeIf { it.isNotEmpty() },
             revision = revision, updatedAtUtc = now,
         )
         return try {

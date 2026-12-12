@@ -84,6 +84,7 @@ object LanPayloads {
             products.forEach { p ->
                 put(JSONObject().apply {
                     put("id", p.id); put("name", p.name); put("priceVnd", p.priceVnd)
+                    p.productDescription?.let { put("productDescription", it) }
                     put("isHidden", p.isHidden); put("revision", p.revision)
                     put("barcodes", JSONArray(p.barcodes))
                 })
@@ -99,6 +100,7 @@ object LanPayloads {
                 put(JSONObject().apply {
                     put("productId", p.id); put("type", "upsert")
                     put("name", p.name); put("priceVnd", p.priceVnd)
+                    p.productDescription?.let { put("productDescription", it) }
                     put("isHidden", p.isHidden); put("revision", p.revision)
                     put("barcodes", JSONArray(p.barcodes))
                 })

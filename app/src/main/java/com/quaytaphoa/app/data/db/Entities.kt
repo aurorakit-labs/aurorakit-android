@@ -25,6 +25,7 @@ data class ProductEntity(
     val shopId: String,
     val name: String,
     val priceVnd: Long,
+    val productDescription: String? = null,
     val isHidden: Boolean,
     val revision: Long,
     val createdAtUtc: Long,

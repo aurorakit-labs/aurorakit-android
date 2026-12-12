@@ -31,7 +31,7 @@ fun CartScreen(
     pricePrompt: com.quaytaphoa.app.feature.PricePrompt?,
     onResolvePricePrompt: (Boolean) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().dismissKeyboardOnTap()) {
         Column(Modifier.padding(Space.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Giỏ hàng", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
@@ -138,7 +138,7 @@ fun CheckoutScreen(
     val change = if (cash != null && cash >= total) cash - total else null
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Thanh toán", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.lg))
@@ -230,15 +230,18 @@ fun CheckoutScreen(
             }
             PaymentMethod.TRANSFER -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = state.transferConfirmed,
-                        onCheckedChange = onTransferConfirmedChange,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Text("Đã nhận đủ ${Money.format(total)} qua chuyển khoản", style = MaterialTheme.typography.bodyLarge)
+                    Text("Số tiền cần nhận", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    MoneyText(total, style = MaterialTheme.typography.titleLarge)
                 }
+                Spacer(Modifier.height(Space.sm))
                 Text(
-                    "Ứng dụng không xác minh giao dịch ngân hàng. Chỉ lưu đơn khi bạn đã kiểm tra tiền vào tài khoản.",
+                    "Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(Space.sm))
+                Text(
+                    "Ứng dụng không xác minh giao dịch ngân hàng. Chỉ bấm \"Đã nhận tiền\" khi bạn đã kiểm tra tiền vào tài khoản.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -258,7 +261,11 @@ fun CheckoutScreen(
 
         Spacer(Modifier.height(Space.xxl))
         PrimaryButton(
-            text = if (state.saving) "Đang lưu đơn…" else "Lưu đơn · ${Money.format(total)}",
+            text = when {
+                state.saving -> "Đang lưu đơn…"
+                state.method == PaymentMethod.TRANSFER -> "Đã nhận tiền — lưu đơn · ${Money.format(total)}"
+                else -> "Lưu đơn · ${Money.format(total)}"
+            },
             onClick = onConfirm,
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.saving && lines.isNotEmpty(),

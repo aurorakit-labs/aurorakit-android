@@ -72,7 +72,7 @@ fun SettingsScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Cài đặt", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.lg))
@@ -221,7 +221,7 @@ fun ShopListScreen(
     onUpgradePro: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Danh sách cửa hàng", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.lg))
@@ -278,7 +278,7 @@ fun ProScreen(
     onDebugOverrideChange: (Boolean) -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Pro Lifetime", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))
@@ -366,7 +366,7 @@ fun PrinterListScreen(
     onOpen: (PrinterProfile) -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Máy in của tôi", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
@@ -436,7 +436,7 @@ fun PrinterSearchScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Tìm và kết nối máy in", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))
@@ -558,7 +558,7 @@ fun PrinterConfigScreen(
     )
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Cấu hình máy in", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.lg))

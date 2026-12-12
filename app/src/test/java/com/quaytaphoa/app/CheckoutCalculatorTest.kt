@@ -97,6 +97,17 @@ class CheckoutCalculatorTest {
     }
 
     @Test
+    fun `money grouped input formats while typing`() {
+        assertEquals("", Money.groupedInput(""))
+        assertEquals("5", Money.groupedInput("5"))
+        assertEquals("57.500", Money.groupedInput("57500"))
+        assertEquals("57.500", Money.groupedInput("57.500"))
+        assertEquals("1.000.000", Money.groupedInput("1000000"))
+        assertEquals("4.500", Money.groupedInput("0004500"))
+        assertEquals("0", Money.groupedInput("0"))
+    }
+
+    @Test
     fun `overflow is invalid price not silent wrap`() {
         val lines = listOf(CartLine("l", "p", "X", null, Long.MAX_VALUE, 2))
         assertEquals(DomainError.INVALID_PRICE, CheckoutCalculator.subtotal(lines).errorOrNull())

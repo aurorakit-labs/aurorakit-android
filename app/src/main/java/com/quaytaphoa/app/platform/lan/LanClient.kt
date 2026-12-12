@@ -294,7 +294,9 @@ class LanClient(
         db.productDao().upsert(
             ProductEntity(
                 id = productId, shopId = shopId, name = json.getString("name"),
-                priceVnd = json.getLong("priceVnd"), isHidden = json.optBoolean("isHidden", false),
+                priceVnd = json.getLong("priceVnd"),
+                productDescription = json.optString("productDescription").takeIf { it.isNotEmpty() },
+                isHidden = json.optBoolean("isHidden", false),
                 revision = json.optLong("revision", 0), createdAtUtc = now, updatedAtUtc = now,
             ),
         )

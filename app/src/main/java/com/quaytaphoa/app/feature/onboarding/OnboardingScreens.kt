@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
+import com.quaytaphoa.app.designsystem.dismissKeyboardOnTap
 import com.quaytaphoa.app.designsystem.PrimaryButton
 import com.quaytaphoa.app.designsystem.QthTextField
 import com.quaytaphoa.app.designsystem.Space
@@ -23,7 +24,7 @@ fun WelcomeScreen(
     onJoinShop: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.xl),
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.xl),
         verticalArrangement = Arrangement.Center,
     ) {
         Text("Quầy Tạp Hóa", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
@@ -62,7 +63,7 @@ fun CreateShopScreen(
     val scope = rememberCoroutineScope()
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.xl),
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.xl),
     ) {
         Text("Tạo cửa hàng", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))

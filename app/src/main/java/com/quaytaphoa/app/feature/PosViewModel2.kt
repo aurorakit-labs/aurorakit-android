@@ -96,9 +96,9 @@ class PosViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(unknownCode = null)
     }
 
-    suspend fun quickAddUnknown(code: String, name: String, priceVnd: Long): DomainResult<Product> {
+    suspend fun quickAddUnknown(code: String, name: String, priceVnd: Long, productDescription: String? = null): DomainResult<Product> {
         val currentShop = shop ?: return DomainResult.Err(DomainError.SHOP_NOT_FOUND)
-        val result = container.products.createProduct(currentShop.id, name, priceVnd, code, Role.OWNER)
+        val result = container.products.createProduct(currentShop.id, name, priceVnd, code, Role.OWNER, productDescription)
         if (result is DomainResult.Ok) {
             container.carts.addProduct(currentShop.id, deviceId, result.value)
             _state.value = _state.value.copy(unknownCode = null, message = "Đã thêm ${result.value.name}")
@@ -192,7 +192,9 @@ class CheckoutViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val discount = Money.parse(_state.value.discountText) ?: 0
             val cash = Money.parse(_state.value.cashText)
-            when (val result = container.orders.checkout(shop, deviceId, role, discount, _state.value.method, cash, _state.value.transferConfirmed, isStaffDevice)) {
+            // Bấm nút ở phương thức chuyển khoản chính là xác nhận đã nhận đủ tiền.
+            val transferConfirmed = _state.value.method == PaymentMethod.TRANSFER || _state.value.transferConfirmed
+            when (val result = container.orders.checkout(shop, deviceId, role, discount, _state.value.method, cash, transferConfirmed, isStaffDevice)) {
                 is DomainResult.Ok -> {
                     _state.value = _state.value.copy(saving = false, savedOrder = result.value)
                     onSaved(result.value)

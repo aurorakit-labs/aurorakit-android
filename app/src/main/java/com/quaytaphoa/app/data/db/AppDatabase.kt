@@ -4,7 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 
 /**
- * Schema v1 (M0). Future versions must add sequential migrations in
+ * Schema v2 (thêm product.productDescription). Future versions must add sequential migrations in
  * [Migrations] and bump [version]; never use destructive fallback in release.
  */
 @Database(
@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         EntitlementEntity::class, PrinterProfileEntity::class, PrintJobEntity::class,
         WidgetSnapshotEntity::class, AppStateEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

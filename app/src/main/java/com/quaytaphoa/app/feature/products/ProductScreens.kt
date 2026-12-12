@@ -94,6 +94,14 @@ fun ProductListScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(product.name, style = MaterialTheme.typography.titleMedium)
+                                product.productDescription?.takeIf { it.isNotBlank() }?.let { description ->
+                                    Text(
+                                        description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                    )
+                                }
                                 Text(
                                     product.primaryBarcode?.let { "Mã: $it" } ?: "Chưa có mã vạch",
                                     style = MaterialTheme.typography.bodySmall,
@@ -116,12 +124,15 @@ fun ProductListScreen(
 @Composable
 fun ProductEditScreen(
     existing: Product?,
-    onSave: suspend (name: String, priceVnd: Long, barcode: String?, isHidden: Boolean) -> DomainResult<Product>,
+    onSave: suspend (name: String, priceVnd: Long, barcode: String?, isHidden: Boolean, productDescription: String?) -> DomainResult<Product>,
     onSaved: () -> Unit,
     onScanBarcode: ((String) -> Unit) -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
-    var priceText by remember { mutableStateOf(existing?.priceVnd?.toString() ?: "") }
+    var description by remember { mutableStateOf(existing?.productDescription ?: "") }
+    var priceText by remember { mutableStateOf(existing?.priceVnd?.let { com.quaytaphoa.app.domain.Money.groupedInput(it.toString()) } ?: "") }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var barcode by remember { mutableStateOf(existing?.primaryBarcode ?: "") }
     var isHidden by remember { mutableStateOf(existing?.isHidden ?: false) }
     var nameError by remember { mutableStateOf<String?>(null) }
@@ -131,7 +142,7 @@ fun ProductEditScreen(
     val scope = rememberCoroutineScope()
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text(
             if (existing == null) "Thêm sản phẩm" else "Thông tin sản phẩm",
@@ -139,6 +150,8 @@ fun ProductEditScreen(
         )
         Spacer(Modifier.height(Space.xl))
         QthTextField("Tên sản phẩm", name, { name = it; nameError = null }, errorText = nameError)
+        Spacer(Modifier.height(Space.lg))
+        QthTextField("Mô tả (không bắt buộc)", description, { description = it })
         Spacer(Modifier.height(Space.lg))
         MoneyField("Giá bán", priceText, { priceText = it; priceError = null }, errorText = priceError)
         Spacer(Modifier.height(Space.lg))
@@ -183,8 +196,13 @@ fun ProductEditScreen(
                 if (!valid || price == null) return@PrimaryButton
                 saving = true
                 scope.launch {
-                    when (val result = onSave(name.trim(), price, barcode.trim().ifEmpty { null }, isHidden)) {
-                        is DomainResult.Ok -> onSaved()
+                    when (val result = onSave(name.trim(), price, barcode.trim().ifEmpty { null }, isHidden,
+                        description.trim().ifEmpty { null })) {
+                        is DomainResult.Ok -> {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onSaved()
+                        }
                         is DomainResult.Err -> {
                             saving = false
                             when (result.error) {

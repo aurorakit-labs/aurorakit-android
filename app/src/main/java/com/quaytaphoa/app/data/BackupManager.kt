@@ -59,6 +59,7 @@ class BackupManager(private val db: AppDatabase) {
                 db.productDao().allByShop(shop.id).forEach { p ->
                     put(JSONObject().apply {
                         put("id", p.id); put("shopId", p.shopId); put("name", p.name); put("priceVnd", p.priceVnd)
+                        p.productDescription?.let { put("productDescription", it) }
                         put("isHidden", p.isHidden); put("revision", p.revision)
                         put("createdAtUtc", p.createdAtUtc); put("updatedAtUtc", p.updatedAtUtc)
                     })
@@ -151,6 +152,7 @@ class BackupManager(private val db: AppDatabase) {
                     val p = products.getJSONObject(i)
                     db.productDao().upsert(
                         ProductEntity(p.getString("id"), p.getString("shopId"), p.getString("name"), p.getLong("priceVnd"),
+                            p.optString("productDescription").takeIf { it.isNotEmpty() },
                             p.optBoolean("isHidden", false), p.optLong("revision", 1), p.getLong("createdAtUtc"), p.getLong("updatedAtUtc")),
                     )
                 }

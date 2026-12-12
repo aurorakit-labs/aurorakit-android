@@ -6,7 +6,7 @@ import com.quaytaphoa.app.domain.*
 fun ShopEntity.toDomain() = Shop(id, name, timezone, catalogRevision, createdAtUtc, updatedAtUtc)
 
 fun ProductEntity.toDomain(barcodes: List<String>) =
-    Product(id, shopId, name, priceVnd, barcodes, isHidden, revision, createdAtUtc, updatedAtUtc)
+    Product(id, shopId, name, priceVnd, productDescription, barcodes, isHidden, revision, createdAtUtc, updatedAtUtc)
 
 fun CartLineEntity.toDomain() =
     CartLine(id, productId, productNameSnapshot, barcodeSnapshot, unitPriceVndSnapshot, quantity, addedAtUtc)

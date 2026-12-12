@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +27,18 @@ object Space {
     val lg = 16.dp
     val xl = 24.dp
     val xxl = 32.dp
+}
+
+/**
+ * Chạm vào vùng trống ngoài ô nhập để ẩn bàn phím (xóa focus).
+ * Gesture ở container chỉ nhận chạm mà các control con không tiêu thụ.
+ */
+@Composable
+fun Modifier.dismissKeyboardOnTap(): Modifier {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    return this.pointerInput(focusManager) {
+        androidx.compose.foundation.gestures.detectTapGestures(onTap = { focusManager.clearFocus() })
+    }
 }
 
 @Composable
@@ -87,7 +100,7 @@ fun MoneyField(
     Column(modifier = modifier) {
         OutlinedTextField(
             value = value,
-            onValueChange = { input -> onValueChange(input.filter { it.isDigit() || it == '.' }) },
+            onValueChange = { input -> onValueChange(com.quaytaphoa.app.domain.Money.groupedInput(input)) },
             label = { Text(label) },
             suffix = { Text("đ") },
             singleLine = true,

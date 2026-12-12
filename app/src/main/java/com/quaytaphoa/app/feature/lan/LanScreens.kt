@@ -38,7 +38,7 @@ fun FindShopScreen(
         onDispose { onStopDiscovery() }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Tìm cửa hàng", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))
@@ -108,7 +108,7 @@ fun JoinShopScreen(
     val scope = rememberCoroutineScope()
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Tham gia cửa hàng", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))
@@ -191,7 +191,7 @@ fun SharedCounterScreen(
     onUpgradePro: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
+        Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
     ) {
         Text("Quầy chung", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(Space.sm))

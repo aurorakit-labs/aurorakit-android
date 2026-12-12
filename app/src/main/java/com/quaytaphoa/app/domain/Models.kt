@@ -20,6 +20,7 @@ data class Product(
     val shopId: String,
     val name: String,
     val priceVnd: Long,
+    val productDescription: String? = null,
     val barcodes: List<String> = emptyList(),
     val isHidden: Boolean = false,
     val revision: Long = 1,

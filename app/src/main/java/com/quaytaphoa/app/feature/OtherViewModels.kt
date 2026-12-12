@@ -39,11 +39,12 @@ class ProductsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    suspend fun save(productId: String?, shopId: String, name: String, priceVnd: Long, barcode: String?, isHidden: Boolean): DomainResult<Product> {
+    suspend fun save(productId: String?, shopId: String, name: String, priceVnd: Long, barcode: String?, isHidden: Boolean,
+                     productDescription: String? = null): DomainResult<Product> {
         return if (productId == null) {
-            container.products.createProduct(shopId, name, priceVnd, barcode, Role.OWNER)
+            container.products.createProduct(shopId, name, priceVnd, barcode, Role.OWNER, productDescription)
         } else {
-            container.products.updateProduct(productId, name, priceVnd, barcode, isHidden)
+            container.products.updateProduct(productId, name, priceVnd, barcode, isHidden, productDescription)
         }
     }
 
