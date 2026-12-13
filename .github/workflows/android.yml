@@ -41,8 +41,16 @@ jobs:
           allprojects { tasks.matching { it.name == "compileDebugKotlin" }.configureEach { doFirst { println "KOTLIN_CP_START"; libraries.files.each { println it }; println "KOTLIN_CP_END" } } }
           EOF
           ./gradlew -I /tmp/kcp.init.gradle :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"
-          sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "runtime|compose" | head -30
+          sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "stdlib|runtime-release|ui-release|foundation|material3" | head -40
           echo "--- kotlin cp total ---"; sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | wc -l
+          APIJAR=$(sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep "runtime-release-api.jar" | head -1)
+          echo "APIJAR=$APIJAR"
+          unzip -l "$APIJAR" | grep -i "Composable" | head -5
+          mkdir -p /tmp/apijar && cd /tmp/apijar && unzip -o -q "$APIJAR" "androidx/compose/runtime/Composable.class" && ls -l androidx/compose/runtime/Composable.class && strings androidx/compose/runtime/Composable.class | head -30
+          cd "$GITHUB_WORKSPACE"
+          KC=$(find ~/.gradle/caches/modules-2 -name "kotlin-compiler-embeddable-*.jar" | head -1); echo "KC=$KC"
+          printf 'import androidx.compose.runtime.Composable\n@Composable fun T() {}\n' > /tmp/Test.kt
+          java -cp "$KC" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -cp "$APIJAR" -d /tmp/testout /tmp/Test.kt 2>&1 | head -20; echo "standalone exit=$?"
           grep -E "^e: |FAILURE|What went wrong" -A2 /tmp/compile.txt | head -20
           true
 
