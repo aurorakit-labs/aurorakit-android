@@ -37,16 +37,13 @@ jobs:
       - name: Diagnose compose runtime resolution
         run: |
           set +e
-          cat > /tmp/cp.init.gradle <<'EOF'
-          allprojects { tasks.register("printCompileClasspath") { doLast { println configurations.debugCompileClasspath.files.join("\n") } } }
+          cat > /tmp/kcp.init.gradle <<'EOF'
+          allprojects { tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { doFirst { println "KOTLIN_CP_START"; classpath.files.each { println it }; println "KOTLIN_CP_END" } } }
           EOF
-          ./gradlew -I /tmp/cp.init.gradle :app:printCompileClasspath > /tmp/cp.txt 2>&1
-          grep -E "compose.runtime/runtime" /tmp/cp.txt
-          AAR=$(grep "compose.runtime/runtime-android" /tmp/cp.txt | head -1); echo "RUNTIME_AAR=$AAR"
-          unzip -p "$AAR" classes.jar > /tmp/rt.jar; echo "--- Composable in AAR classes.jar ---"; unzip -l /tmp/rt.jar | grep -i "Composable" | head -10; unzip -l /tmp/rt.jar | head -15
-          ./gradlew :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"; grep -E "^e: " /tmp/compile.txt | head -5
-          echo "--- transformed runtime jars ---"; find ~/.gradle/caches -path "*transformed/runtime*" -name "*.jar" 2>/dev/null | head -5
-          for TJ in $(find ~/.gradle/caches -path "*transformed/runtime*" -name "*.jar" 2>/dev/null | head -5); do echo "== $TJ"; unzip -l "$TJ" 2>/dev/null | grep -i "Composable" | head -5; done
+          ./gradlew -I /tmp/kcp.init.gradle :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"
+          sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "runtime|compose" | head -30
+          echo "--- kotlin cp total ---"; sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | wc -l
+          grep -E "^e: " /tmp/compile.txt | head -5
           true
 
       - name: Run unit tests
