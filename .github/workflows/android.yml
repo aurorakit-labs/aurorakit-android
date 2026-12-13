@@ -38,7 +38,7 @@ jobs:
         run: |
           set +e
           cat > /tmp/kcp.init.gradle <<'EOF'
-          allprojects { tasks.matching { it.name == "compileDebugKotlin" }.configureEach { doFirst { println "KOTLIN_CP_START"; classpath.files.each { println it }; println "KOTLIN_CP_END" } } }
+          allprojects { tasks.matching { it.name == "compileDebugKotlin" }.configureEach { doFirst { println "KOTLIN_CP_START"; libraries.files.each { println it }; println "KOTLIN_CP_END" } } }
           EOF
           ./gradlew -I /tmp/kcp.init.gradle :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"
           sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "runtime|compose" | head -30
