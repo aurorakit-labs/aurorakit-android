@@ -1,6 +1,7 @@
 package com.quaytaphoa.app.designsystem
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,7 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composabl
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,7 +38,7 @@ object Space {
 fun Modifier.dismissKeyboardOnTap(): Modifier {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     return this.pointerInput(focusManager) {
-        androidx.compose.foundation.gestures.detectTapGestures(onTap = { focusManager.clearFocus() })
+        detectTapGestures(onTap = { focusManager.clearFocus() })
     }
 }
 
