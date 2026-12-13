@@ -36,9 +36,15 @@ jobs:
 
       - name: Diagnose compose runtime resolution
         run: |
-          ./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency androidx.compose.runtime:runtime || true
-          ./gradlew :app:dependencies --configuration debugCompileClasspath | grep -i "compose" | head -60 || true
-          
+          ./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency androidx.appcompat:appcompat || true
+          cat gradle.properties
+          AAR=$(find ~/.gradle/caches/modules-2 -name "runtime-android-*.aar" | head -1); echo "RUNTIME_AAR=$AAR"; unzip -l "$AAR" | head -20
+          mkdir -p /tmp/rtcheck && cd /tmp/rtcheck && unzip -o -q "$AAR" classes.jar && unzip -l classes.jar | grep -i "Composable" | head -20; echo "---annotation artifact---"; find ~/.gradle/caches/modules-2 -iname "*runtime-annotation*" | head -5
+          cat > /tmp/cp.init.gradle <<'EOF'
+          allprojects { tasks.register("printCompileClasspath") { doLast { println configurations.debugCompileClasspath.files.join("\n") } } }
+          EOF
+          ./gradlew -I /tmp/cp.init.gradle :app:printCompileClasspath | grep -iE "runtime|appcompat" | head -30
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
