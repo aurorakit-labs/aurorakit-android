@@ -8,7 +8,8 @@ plugins {
 android {
     namespace = "com.quaytaphoa.app"
     compileSdk = 36
-    buildToolsVersion = "35.0.0"
+    compileSdkMinor = 1
+    buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "com.quaytaphoa.app"
         minSdk = 29
