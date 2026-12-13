@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "com.quaytaphoa.app"
     compileSdk = 36
+    compileSdkMinor = 1
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
@@ -43,13 +44,6 @@ android {
     }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    }
-}
-
-// AppCompat 1.7.1 tham chiếu android:attr/segmentedButtonStyle (chưa có trong platform 36 trên CI) -> ghim 1.7.0.
-configurations.configureEach {
-    resolutionStrategy {
-        force("androidx.appcompat:appcompat:1.7.0")
     }
 }
 
