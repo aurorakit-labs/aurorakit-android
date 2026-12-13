@@ -34,6 +34,11 @@ jobs:
             gradle wrapper --gradle-version 8.11.1
           fi
 
+      - name: Diagnose compose runtime resolution
+        run: |
+          ./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency androidx.compose.runtime:runtime || true
+          ./gradlew :app:dependencies --configuration debugCompileClasspath | grep -i "compose" | head -60 || true
+          
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
