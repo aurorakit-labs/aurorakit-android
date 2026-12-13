@@ -1090,7 +1090,7 @@ private fun BankPickerDialog(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 52.dp)
                                 .clickable { onSelectBank(bank) }
-                            .padding(horizontal = Space.md, vertical = Space.xs)
+                                .padding(vertical = Space.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
