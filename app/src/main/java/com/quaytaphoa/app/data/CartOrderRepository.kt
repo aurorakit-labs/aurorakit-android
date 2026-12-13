@@ -322,6 +322,19 @@ class OrderRepository(
     suspend fun page(shopId: String, limit: Int, offset: Int): List<Order> =
         db.orderDao().page(shopId, limit, offset).mapNotNull { loadOrder(it.id) }
 
+    /**
+     * Đơn trong khoảng ngày kinh doanh để xuất báo cáo (domain-v1 §20).
+     * [deviceIdFilter] khác null khi nhân viên xuất: chỉ đơn của thiết bị mình.
+     */
+    suspend fun ordersInRange(shopId: String, fromDate: String, toDate: String, deviceIdFilter: String?): List<Order> {
+        val rows = if (deviceIdFilter == null) {
+            db.orderDao().inBusinessDateRange(shopId, fromDate, toDate)
+        } else {
+            db.orderDao().inBusinessDateRangeForDevice(shopId, deviceIdFilter, fromDate, toDate)
+        }
+        return rows.mapNotNull { loadOrder(it.id) }
+    }
+
     fun observePendingCount(shopId: String): Flow<Int> = db.outboxDao().observePendingCount(shopId)
 
     suspend fun cancelOrder(orderId: String, reason: String, actorDeviceId: String, actorRole: Role): DomainResult<Order> {

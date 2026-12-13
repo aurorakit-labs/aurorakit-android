@@ -138,4 +138,41 @@ class PaymentTest {
             assertTrue(lines.any { it.contains(code) })
         }
     }
+
+    @Test
+    fun `paid receipt has watermark and no QR, slip has QR and no watermark`() {
+        fun receipt(isCancelled: Boolean, isSlip: Boolean) = Receipt(
+            shopName = "Tạp hóa Minh Anh",
+            receiptNumber = "HD-20261213-Q01-0001-44",
+            orderId = "o1",
+            dateTimeText = "13/12/2026 08:06",
+            lines = listOf(ReceiptLine("Mì Hảo Hảo", 1, 4500, 4500)),
+            subtotalVnd = 4500, discountVnd = 0, totalVnd = 4500,
+            paymentMethod = PaymentMethod.VIETQR,
+            cashReceivedVnd = null, changeVnd = null,
+            isCancelled = isCancelled,
+            cancellationReason = if (isCancelled) "Khách đổi ý" else null,
+            vietQrPayload = "000201010212",
+            isPaymentSlip = isSlip,
+        )
+
+        val paid = receipt(isCancelled = false, isSlip = false)
+        assertEquals("ĐÃ THANH TOÁN", paid.watermarkText)
+        assertTrue(!paid.showsQr)
+        assertTrue(ReceiptFactory.toText(paid).contains("*** ĐÃ THANH TOÁN ***"))
+
+        val cancelled = receipt(isCancelled = true, isSlip = false)
+        assertEquals("ĐÃ HỦY", cancelled.watermarkText)
+        assertTrue(!cancelled.showsQr)
+
+        val slip = receipt(isCancelled = false, isSlip = true)
+        assertEquals(null, slip.watermarkText)
+        assertTrue(slip.showsQr)
+
+        // Bản in chữ (native ESC/POS) của đơn đã thanh toán không kèm QR nhưng có dấu watermark.
+        val paidTextLines = ReceiptLayout.textLines(paid, 80)
+        assertTrue(paidTextLines.any { it.contains("ĐÃ THANH TOÁN") })
+        val slipTextLines = ReceiptLayout.textLines(slip, 80)
+        assertTrue(slipTextLines.any { it.contains("Quét VietQR") })
+    }
 }

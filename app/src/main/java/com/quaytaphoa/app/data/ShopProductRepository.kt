@@ -247,4 +247,45 @@ class ProductRepository(private val db: AppDatabase, private val shops: ShopRepo
             createProduct(shopId, demo.name, demo.priceVnd, demo.barcode, Role.OWNER)
         }
     }
+
+    /**
+     * Nhập sản phẩm theo lô (domain-v1 §20) trong một transaction:
+     * thêm mới, cập nhật theo mã vạch khi [updateExisting], còn lại bỏ qua kèm lý do.
+     */
+    suspend fun importProducts(shopId: String, rows: List<ImportRow>, updateExisting: Boolean): ImportReport {
+        val existingByBarcode = db.barcodeDao().allByShop(shopId).associate { it.code to it.productId }
+        val plan = ProductImportPlanner.plan(rows, existingByBarcode, updateExisting)
+        if (plan.toCreate.isEmpty() && plan.toUpdate.isEmpty()) {
+            return ImportReport(added = 0, updated = 0, skipped = plan.skipped)
+        }
+        val now = System.currentTimeMillis()
+        val revision = shops.bumpCatalogRevision(shopId)
+        db.withTransaction {
+            for (row in plan.toCreate) {
+                val entity = ProductEntity(
+                    UUID.randomUUID().toString(), shopId, row.name, row.priceVnd,
+                    row.description, false, revision, now, now,
+                )
+                db.productDao().upsert(entity)
+                if (row.barcode != null) {
+                    db.barcodeDao().insert(BarcodeEntity(UUID.randomUUID().toString(), shopId, entity.id, row.barcode))
+                }
+            }
+            for ((row, productId) in plan.toUpdate) {
+                val existing = db.productDao().byId(productId) ?: continue
+                db.productDao().upsert(
+                    existing.copy(
+                        name = row.name,
+                        priceVnd = row.priceVnd,
+                        // Mô tả nhập trống thì giữ mô tả cũ; sản phẩm đang ẩn được hiện lại khi cập nhật.
+                        productDescription = row.description ?: existing.productDescription,
+                        isHidden = false,
+                        revision = revision,
+                        updatedAtUtc = now,
+                    ),
+                )
+            }
+        }
+        return ImportReport(added = plan.toCreate.size, updated = plan.toUpdate.size, skipped = plan.skipped)
+    }
 }

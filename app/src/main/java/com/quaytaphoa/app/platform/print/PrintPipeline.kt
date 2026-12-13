@@ -63,7 +63,7 @@ object EscPos {
                 var byte = 0
                 for (bit in 0 until 8) {
                     val px = x + bit
-                    val dark = px < width && isDark(pixels[y * width + px])
+                    val dark = px < width && isDark(pixels[y * width + px], px, y)
                     if (dark) byte = byte or (0x80 ushr bit)
                 }
                 out.write(byte)
@@ -73,9 +73,22 @@ object EscPos {
         return out.toByteArray()
     }
 
-    private fun isDark(pixel: Int): Boolean {
+    /** Ma trận Bayer 4x4 cho dithering khi chuyển đơn sắc: vùng xám (watermark) thành chấm mờ. */
+    private val bayer4x4 = arrayOf(
+        intArrayOf(0, 8, 2, 10),
+        intArrayOf(12, 4, 14, 6),
+        intArrayOf(3, 11, 1, 9),
+        intArrayOf(15, 7, 13, 5),
+    )
+
+    private fun luminance(pixel: Int): Double {
         val r = Color.red(pixel); val g = Color.green(pixel); val b = Color.blue(pixel)
-        return (0.299 * r + 0.587 * g + 0.114 * b) < 128
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    }
+
+    private fun isDark(pixel: Int, x: Int, y: Int): Boolean {
+        val threshold = (bayer4x4[y % 4][x % 4] + 0.5) * 255.0 / 16.0
+        return luminance(pixel) < threshold
     }
 
     fun dotsForPaper(paperWidthMm: Int): Int = if (paperWidthMm >= 80) 576 else 384
@@ -87,6 +100,8 @@ sealed class ReceiptBlock {
     data class Row(val left: String, val right: String, val style: ReceiptStyle) : ReceiptBlock()
     data class Wrapped(val text: String, val style: ReceiptStyle) : ReceiptBlock()
     object Divider : ReceiptBlock()
+    /** Vạch căn mép cho bản in thử: đường kẻ hết chiều rộng nội dung để nhìn là biết fit khổ giấy chưa. */
+    object EdgeCheck : ReceiptBlock()
     data class Qr(val payload: String) : ReceiptBlock()
 }
 
@@ -95,6 +110,7 @@ enum class ReceiptStyle { TITLE, HEADING, BODY, BOLD, SMALL }
 object ReceiptLayout {
     fun blocks(receipt: Receipt): List<ReceiptBlock> {
         val blocks = mutableListOf<ReceiptBlock>()
+        if (receipt.isTestPrint) blocks += ReceiptBlock.EdgeCheck
         blocks += ReceiptBlock.Center(receipt.shopName, ReceiptStyle.TITLE)
         receipt.shopAddress?.takeIf { it.isNotEmpty() }?.let { blocks += ReceiptBlock.Center(it, ReceiptStyle.SMALL) }
         receipt.shopPhone?.takeIf { it.isNotEmpty() }?.let { blocks += ReceiptBlock.Center("Điện thoại: $it", ReceiptStyle.SMALL) }
@@ -128,9 +144,10 @@ object ReceiptLayout {
                 receipt.paymentAccountName?.takeIf { it.isNotEmpty() }?.let { blocks += ReceiptBlock.Row("Chủ tài khoản", it, ReceiptStyle.BODY) }
                 receipt.paymentAccountLast4?.takeIf { it.isNotEmpty() }?.let { blocks += ReceiptBlock.Row("Tài khoản nhận", "••••$it", ReceiptStyle.BODY) }
                 blocks += ReceiptBlock.Wrapped("Nội dung chuyển khoản: ${receipt.paymentReference ?: receipt.orderCode}", ReceiptStyle.BODY)
-                receipt.vietQrPayload?.takeIf { it.isNotEmpty() }?.let { payload ->
-                    blocks += ReceiptBlock.Qr(payload)
-                    blocks += ReceiptBlock.Center(if (receipt.isPaymentSlip) "Quét VietQR để thanh toán" else "VietQR của đơn này", ReceiptStyle.SMALL)
+                // Ảnh QR chỉ in trên phiếu thanh toán chưa thanh toán; đơn đã thanh toán dùng watermark.
+                if (receipt.showsQr) {
+                    blocks += ReceiptBlock.Qr(receipt.vietQrPayload!!)
+                    blocks += ReceiptBlock.Center("Quét VietQR để thanh toán", ReceiptStyle.SMALL)
                     blocks += ReceiptBlock.Center("Số tiền: ${Money.format(receipt.totalVnd)}", ReceiptStyle.SMALL)
                 }
             }
@@ -142,6 +159,7 @@ object ReceiptLayout {
         blocks += ReceiptBlock.Center("Cảm ơn quý khách!", ReceiptStyle.BODY)
         blocks += ReceiptBlock.Center("Phiếu bán hàng — không phải hóa đơn điện tử thuế.", ReceiptStyle.SMALL)
         blocks += ReceiptBlock.Center("Mã đối soát: ${receipt.orderCode}", ReceiptStyle.SMALL)
+        if (receipt.isTestPrint) blocks += ReceiptBlock.EdgeCheck
         return blocks
     }
 
@@ -173,8 +191,8 @@ object ReceiptLayout {
             " ".repeat(maxOf(0, (width - line.length) / 2)) + line
         }
         fun row(left: String, right: String): List<String> {
-            if (right.length + 1 + 10 > width) {
-                // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải.
+            if (right.length > width * 52 / 100) {
+                // Giá trị phải rộng hơn ~52% khổ giấy: nhãn một phần, giá trị xuống dòng căn phải.
                 return wrap(left, width) + wrap(right, width).map { line ->
                     " ".repeat(maxOf(0, width - line.length)) + line
                 }
@@ -194,9 +212,15 @@ object ReceiptLayout {
                 is ReceiptBlock.Wrapped -> out += wrap(block.text, width)
                 is ReceiptBlock.Row -> out += row(block.left, block.right)
                 ReceiptBlock.Divider -> out += "-".repeat(width)
+                ReceiptBlock.EdgeCheck -> {
+                    out += "=".repeat(width)
+                    out += centered("Vạch căn mép khổ ${if (paperWidthMm >= 80) 80 else 58}mm")
+                }
                 is ReceiptBlock.Qr -> out += centered("[Mã VietQR in kèm]")
             }
         }
+        // Chế độ chữ native không vẽ được watermark chéo: in dấu trạng thái rõ ràng cuối phiếu.
+        receipt.watermarkText?.let { out += centered("*** $it ***") }
         return out
     }
 }
@@ -206,14 +230,15 @@ object BitmapReceiptRenderer {
     fun render(receipt: Receipt, paperWidthMm: Int): Bitmap {
         val width = EscPos.dotsForPaper(paperWidthMm)
         val scale = width / 384f
-        val padding = 12f * scale
+        // Lề an toàn hai bên để nội dung luôn nằm trọn trong khổ giấy thật.
+        val padding = if (paperWidthMm >= 80) 28f else 20f
         val contentWidth = width - padding * 2
         val paints = mapOf(
-            ReceiptStyle.TITLE to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 30f * scale; isFakeBoldText = true; color = Color.BLACK },
-            ReceiptStyle.HEADING to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f * scale; isFakeBoldText = true; color = Color.BLACK },
-            ReceiptStyle.BODY to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 23f * scale; color = Color.BLACK },
-            ReceiptStyle.BOLD to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 23f * scale; isFakeBoldText = true; color = Color.BLACK },
-            ReceiptStyle.SMALL to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 19f * scale; color = Color.BLACK },
+            ReceiptStyle.TITLE to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 27f * scale; isFakeBoldText = true; color = Color.BLACK },
+            ReceiptStyle.HEADING to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 23f * scale; isFakeBoldText = true; color = Color.BLACK },
+            ReceiptStyle.BODY to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 21f * scale; color = Color.BLACK },
+            ReceiptStyle.BOLD to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 21f * scale; isFakeBoldText = true; color = Color.BLACK },
+            ReceiptStyle.SMALL to Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 17f * scale; color = Color.BLACK },
         )
         fun lineHeight(style: ReceiptStyle): Float = paints.getValue(style).textSize * 1.32f
         fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {
@@ -254,7 +279,7 @@ object BitmapReceiptRenderer {
                 is ReceiptBlock.Row -> {
                     val paint = paints.getValue(block.style)
                     val rightWidth = paint.measureText(block.right)
-                    if (rightWidth + 12f + 90f > contentWidth) {
+                    if (rightWidth > contentWidth * 0.52f) {
                         (wrap(block.left, paint, contentWidth).size +
                             wrap(block.right, paint, contentWidth).size) * lineHeight(block.style)
                     } else {
@@ -263,6 +288,7 @@ object BitmapReceiptRenderer {
                     }
                 }
                 ReceiptBlock.Divider -> lineHeight(ReceiptStyle.BODY) * 0.75f
+                ReceiptBlock.EdgeCheck -> lineHeight(ReceiptStyle.SMALL) * 1.9f
                 is ReceiptBlock.Qr -> qrSize + lineHeight(ReceiptStyle.SMALL)
             }
         }
@@ -270,6 +296,7 @@ object BitmapReceiptRenderer {
         val bitmap = Bitmap.createBitmap(width, height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
+        drawWatermark(canvas, receipt.watermarkText, width.toFloat(), height)
         var y = padding
         for (block in blocks) {
             when (block) {
@@ -291,8 +318,8 @@ object BitmapReceiptRenderer {
                 is ReceiptBlock.Row -> {
                     val paint = paints.getValue(block.style)
                     val rightWidth = paint.measureText(block.right)
-                    if (rightWidth + 12f + 90f > contentWidth) {
-                        // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải, không cắt mép.
+                    if (rightWidth > contentWidth * 0.52f) {
+                        // Giá trị phải rộng hơn ~52% nội dung: nhãn một phần, giá trị xuống dòng căn phải, không cắt mép.
                         for (line in wrap(block.left, paint, contentWidth)) {
                             canvas.drawText(line, padding, y + paint.textSize, paint)
                             y += lineHeight(block.style)
@@ -318,6 +345,18 @@ object BitmapReceiptRenderer {
                     canvas.drawLine(padding, lineY, width - padding, lineY, paint)
                     y += lineHeight(ReceiptStyle.BODY) * 0.75f
                 }
+                ReceiptBlock.EdgeCheck -> {
+                    val small = paints.getValue(ReceiptStyle.SMALL)
+                    val linePaint = Paint().apply { color = Color.BLACK; strokeWidth = 3f }
+                    val lineY = y + lineHeight(ReceiptStyle.SMALL) * 0.4f
+                    canvas.drawLine(padding, lineY, width - padding, lineY, linePaint)
+                    canvas.drawLine(padding, lineY - 8f, padding, lineY + 8f, linePaint)
+                    canvas.drawLine(width - padding, lineY - 8f, width - padding, lineY + 8f, linePaint)
+                    val label = "Vạch căn mép · khổ ${if (paperWidthMm >= 80) 80 else 58}mm"
+                    val labelWidth = small.measureText(label)
+                    canvas.drawText(label, padding + maxOf(0f, (contentWidth - labelWidth) / 2f), y + lineHeight(ReceiptStyle.SMALL) * 1.5f, small)
+                    y += lineHeight(ReceiptStyle.SMALL) * 1.9f
+                }
                 is ReceiptBlock.Qr -> {
                     val qr = com.quaytaphoa.app.platform.share.QrCode.bitmap(block.payload, (qrSize * 3).toInt())
                     val x = (width - qrSize) / 2f
@@ -327,6 +366,29 @@ object BitmapReceiptRenderer {
             }
         }
         return bitmap
+    }
+
+    /**
+     * Chữ chìm chéo xám nhạt phía sau nội dung. Khi chuyển đơn sắc bằng dithering Bayer,
+     * vùng xám thành chấm mờ nên vẫn đọc được chữ chính và thấy watermark trên giấy nhiệt.
+     */
+    private fun drawWatermark(canvas: Canvas, text: String?, width: Float, height: Float) {
+        if (text.isNullOrEmpty()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(195, 195, 195)
+            isFakeBoldText = true
+            textSize = width * 0.105f
+            letterSpacing = 0.06f
+        }
+        val textWidth = paint.measureText(text)
+        val positions = listOf(0.30f, 0.55f, 0.80f)
+        for (fraction in positions) {
+            val cy = height * fraction
+            canvas.save()
+            canvas.rotate(-28f, width / 2f, cy)
+            canvas.drawText(text, (width - textWidth) / 2f, cy, paint)
+            canvas.restore()
+        }
     }
 }
 
@@ -365,7 +427,8 @@ interface PrintTransport {
 }
 
 sealed class PrintOutcome {
-    object Sent : PrintOutcome()
+    /** Đã gửi thành công; [printerName] là máy in thực tế đã in (sau khi có thể đã thử máy dự phòng). */
+    data class Sent(val printerName: String? = null) : PrintOutcome()
     object Unknown : PrintOutcome()
     data class Failed(val errorCode: String, val message: String) : PrintOutcome()
 }

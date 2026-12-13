@@ -253,11 +253,12 @@ class CheckoutViewModel(private val container: AppContainer) : ViewModel() {
             val message = when (slip) {
                 is DomainResult.Err -> slip.error.messageVi
                 is DomainResult.Ok -> {
-                    val profile = container.printService.observeProfiles(shop.id).first().firstOrNull()
-                    if (profile == null) {
+                    val profiles = container.printService.observeProfiles(shop.id).first()
+                    if (profiles.isEmpty()) {
                         "Chưa chọn máy in mặc định. Vào Cài đặt → Máy in để cấu hình."
                     } else {
-                        when (container.printService.printReceipt(slip.value, profile)) {
+                        // Ưu tiên máy dùng gần nhất; lỗi trước khi gửi thì thử máy tiếp theo.
+                        when (container.printService.printReceipt(slip.value, profiles)) {
                             is com.quaytaphoa.app.platform.print.PrintOutcome.Sent -> "Đã gửi mã QR tới máy in."
                             is com.quaytaphoa.app.platform.print.PrintOutcome.Unknown -> "Chưa rõ kết quả in mã QR, hãy kiểm tra giấy in."
                             is com.quaytaphoa.app.platform.print.PrintOutcome.Failed -> "Không in được mã QR. Khách vẫn quét mã trên màn hình được."

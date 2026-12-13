@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.quaytaphoa.app.designsystem.*
@@ -27,13 +26,22 @@ fun OrderListScreen(
     isStaff: Boolean,
     onLoadMore: () -> Unit,
     onOpen: (Order) -> Unit,
+    onExport: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().dismissKeyboardOnTap()) {
-        Text(
-            if (isStaff) "Đơn của tôi" else "Đơn hàng",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(Space.lg),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+        ) {
+            Text(
+                if (isStaff) "Đơn của tôi" else "Đơn hàng",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = onExport, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Xuất báo cáo")
+            }
+        }
         if (orders.isEmpty() && !loading) {
             EmptyState("Chưa có đơn nào", "Đơn đã bán sẽ hiện ở đây, kể cả khi không có Internet.")
             return@Column
@@ -219,16 +227,7 @@ fun OrderDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    order.vietQrPayload?.takeIf { it.isNotEmpty() }?.let { payload ->
-                        Spacer(Modifier.height(Space.sm))
-                        val qrBitmap = remember(payload) { com.quaytaphoa.app.platform.share.QrCode.bitmap(payload, 660) }
-                        androidx.compose.foundation.Image(
-                            bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "VietQR của đơn này",
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        )
-                    }
+                    // Đơn đã thanh toán không hiện QR nữa; QR chỉ có trên phiếu thanh toán trước khi lưu đơn.
                 }
             }
         }
@@ -244,7 +243,10 @@ fun OrderDetailScreen(
             }
             printOutcome is PrintOutcome.Sent -> {
                 Spacer(Modifier.height(Space.md))
-                Text("Đã gửi dữ liệu in.", color = LocalQthTokens.current.success)
+                Text(
+                    printOutcome.printerName?.let { "Đã gửi dữ liệu in tới máy in $it." } ?: "Đã gửi dữ liệu in.",
+                    color = LocalQthTokens.current.success,
+                )
             }
             printOutcome is PrintOutcome.Unknown -> {
                 Spacer(Modifier.height(Space.md))

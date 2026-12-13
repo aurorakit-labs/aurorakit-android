@@ -138,7 +138,10 @@ class LanTransport : PrintTransport {
         val port = parts.getOrNull(1)?.toIntOrNull() ?: 9100
         var connected = false
         try {
-            Socket(host, port).use { socket ->
+            Socket().use { socket ->
+                // Timeout kết nối 4 giây: máy in cũ đã tắt/mất mạng phải lỗi nhanh
+                // để cơ chế thử máy dự phòng kịp chuyển sang máy khác.
+                socket.connect(java.net.InetSocketAddress(host, port), 4_000)
                 connected = true
                 socket.soTimeout = 10_000
                 socket.outputStream.write(bytes)
@@ -186,6 +189,24 @@ object PrinterDeviceFilter {
 }
 
 /**
+ * Suy khổ giấy theo tên máy in khi tạo hồ sơ từ tìm kiếm. Hàm thuần để unit test được.
+ * Kiểm tra dấu hiệu 58mm trước (58/q200/mtp-2/rpp02/pt-210) để POS-580 → 58;
+ * dấu hiệu 80mm phải cụ thể (80c/80mm/pos80/pos-80/xp-80/rp80/q80), không dùng "80" trần
+ * vì "580" cũng chứa "80". Không rõ: máy LAN mặc định 80mm, Bluetooth mặc định 58mm.
+ */
+object PaperWidthInference {
+    private val hints58 = listOf("58", "q200", "mtp-2", "rpp02", "pt-210", "pos-58", "xp-58")
+    private val hints80 = listOf("80c", "80mm", "pos80", "pos-80", "xp-80", "rp80", "q80")
+
+    fun infer(name: String, transport: PrinterTransport): Int {
+        val lowered = name.lowercase()
+        if (hints58.any { lowered.contains(it) }) return 58
+        if (hints80.any { lowered.contains(it) }) return 80
+        return if (transport == PrinterTransport.LAN) 80 else 58
+    }
+}
+
+/**
  * PrintService: creates print jobs (queued -> sending -> sent/failed/unknown),
  * renders through the template and sends via the profile's transport.
  * Reprinting always creates a NEW job for the same orderId.
@@ -212,24 +233,92 @@ class PrintService(
         )
     }
 
-    suspend fun deleteProfile(id: String) = db.printerDao().deleteProfile(id)
+    suspend fun deleteProfile(id: String) {
+        db.printerDao().deleteProfile(id)
+    }
 
-    suspend fun printOrder(orderId: String, profile: PrinterProfile): PrintOutcome {
+    // MARK: Máy in dùng gần nhất + thử máy dự phòng
+
+    private fun lastPrinterKey(shopId: String) = "last_printer_profile:$shopId"
+
+    suspend fun lastUsedProfileId(shopId: String): String? =
+        db.appStateDao().get(lastPrinterKey(shopId))?.takeIf { it.isNotEmpty() }
+
+    private suspend fun markPrinterUsed(shopId: String, profileId: String) {
+        db.appStateDao().put(com.quaytaphoa.app.data.db.AppStateEntity(lastPrinterKey(shopId), profileId))
+    }
+
+    /**
+     * Thứ tự thử máy in: máy dùng thành công gần nhất trước, rồi các máy thật,
+     * hồ sơ giả lập (emulator) luôn thử cuối cùng; trong cùng nhóm, máy bật tự in trước.
+     * Hồ sơ đã lưu giữ nguyên trong DB; lựa chọn gần nhất lưu bền vững theo shop.
+     */
+    suspend fun orderedProfiles(profiles: List<PrinterProfile>): List<PrinterProfile> {
+        if (profiles.size <= 1) return profiles
+        val shopId = profiles.first().shopId
+        val lastId = lastUsedProfileId(shopId)
+        return profiles.sortedWith(
+            compareByDescending<PrinterProfile> { it.id == lastId }
+                .thenBy { it.isEmulator }
+                .thenByDescending { it.autoPrint },
+        )
+    }
+
+    /** Lỗi xảy ra trước khi gửi dữ liệu (chưa có byte nào tới máy in) thì được thử máy khác. */
+    private fun isPreSendFailure(outcome: PrintOutcome): Boolean = outcome is PrintOutcome.Failed &&
+        outcome.errorCode in setOf("PRINTER_CONNECTION_FAILED", "PRINTER_TIMEOUT", "PERMISSION_DENIED", "PRINT_FAILED")
+
+    suspend fun printOrder(orderId: String, profile: PrinterProfile): PrintOutcome =
+        printOrder(orderId, listOf(profile))
+
+    /** In đơn với danh sách máy in ứng viên: ưu tiên máy dùng gần nhất, lỗi trước khi gửi thì thử máy tiếp theo. */
+    suspend fun printOrder(orderId: String, profiles: List<PrinterProfile>): PrintOutcome {
         val order = orders.loadOrder(orderId) ?: return PrintOutcome.Failed("ORDER_NOT_FOUND", "Không tìm thấy đơn")
         val shop = shops.shop(order.shopId) ?: return PrintOutcome.Failed("SHOP_NOT_FOUND", "Không tìm thấy cửa hàng")
+        if (profiles.isEmpty()) return PrintOutcome.Failed("NO_PRINTER", "Chưa thiết lập máy in")
+        val candidates = orderedProfiles(profiles)
         val now = System.currentTimeMillis()
         val job = PrintJobEntity(
-            id = UUID.randomUUID().toString(), orderId = orderId, printerProfileId = profile.id,
+            id = UUID.randomUUID().toString(), orderId = orderId, printerProfileId = candidates.first().id,
             status = PrintJobStatus.QUEUED.name, createdAtUtc = now, updatedAtUtc = now, errorCode = null,
         )
         db.printerDao().upsertJob(job)
-        return executeJob(job, ReceiptFactory.fromOrder(order, shop), profile)
+        return executeJob(job, ReceiptFactory.fromOrder(order, shop), candidates)
     }
 
     /** In một phiếu bất kỳ (gồm phiếu thanh toán QR trước khi lưu đơn) không tạo print job gắn đơn. */
-    suspend fun printReceipt(receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome {
-        val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
-        return sendBytes(profile, bytes)
+    suspend fun printReceipt(receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome =
+        printReceipt(receipt, listOf(profile))
+
+    suspend fun printReceipt(receipt: com.quaytaphoa.app.domain.Receipt, profiles: List<PrinterProfile>): PrintOutcome {
+        if (profiles.isEmpty()) return PrintOutcome.Failed("NO_PRINTER", "Chưa thiết lập máy in")
+        val candidates = orderedProfiles(profiles)
+        var lastFailure: PrintOutcome = PrintOutcome.Failed("NO_PRINTER", "Chưa thiết lập máy in")
+        for (profile in candidates) {
+            // Dựng bytes nằm trong try: lỗi render (vd khổ giấy lạ) thành kết quả
+            // thất bại rõ ràng thay vì ném ngoại lệ làm kẹt trạng thái đang in.
+            val outcome = try {
+                val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
+                sendBytes(profile, bytes)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không dựng được phiếu in. Hãy thử in lại.")
+            }
+            when (outcome) {
+                is PrintOutcome.Sent -> {
+                    markPrinterUsed(profile.shopId, profile.id)
+                    return PrintOutcome.Sent(profile.displayName)
+                }
+                // Không rõ kết quả (có thể đã gửi một phần): dừng, không thử máy khác để tránh in trùng.
+                is PrintOutcome.Unknown -> return outcome
+                is PrintOutcome.Failed -> {
+                    lastFailure = outcome
+                    if (!isPreSendFailure(outcome)) return outcome
+                }
+            }
+        }
+        return lastFailure
     }
 
     suspend fun printTest(profile: PrinterProfile, shopName: String): PrintOutcome {
@@ -254,21 +343,60 @@ class PrintService(
             paymentBankName = "Máy in thử",
             paymentAccountName = "QUAY TAP HOA",
             paymentAccountLast4 = "0000",
-            isPaymentSlip = true,
+            // Phiếu in thử là đơn ĐÃ THANH TOÁN để kiểm chứng luôn watermark
+            // "*** ĐÃ THANH TOÁN ***" như phiếu bán thật (vẫn giữ thước căn mép).
+            isPaymentSlip = false,
+            isTestPrint = true,
         )
-        return printReceipt(receipt, profile)
+        val outcome = printReceipt(receipt, profile)
+        if (outcome is PrintOutcome.Sent) markPrinterUsed(profile.shopId, profile.id)
+        return outcome
     }
 
-    private suspend fun executeJob(job: PrintJobEntity, receipt: com.quaytaphoa.app.domain.Receipt, profile: PrinterProfile): PrintOutcome {
+    private suspend fun executeJob(
+        job: PrintJobEntity,
+        receipt: com.quaytaphoa.app.domain.Receipt,
+        candidates: List<PrinterProfile>,
+    ): PrintOutcome {
         updateJob(job, PrintJobStatus.SENDING, null)
-        val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
-        val outcome = sendBytes(profile, bytes)
-        when (outcome) {
-            is PrintOutcome.Sent -> updateJob(job, PrintJobStatus.SENT, null)
-            is PrintOutcome.Unknown -> updateJob(job, PrintJobStatus.UNKNOWN, "PRINT_UNKNOWN")
-            is PrintOutcome.Failed -> updateJob(job, PrintJobStatus.FAILED, outcome.errorCode)
+        var lastFailure: PrintOutcome = PrintOutcome.Failed("NO_PRINTER", "Chưa thiết lập máy in")
+        for (profile in candidates) {
+            // Dựng bytes nằm trong try: lỗi render thành kết quả thất bại để job
+            // luôn được chốt FAILED thay vì kẹt ở SENDING.
+            val outcome = try {
+                val bytes = ReceiptTemplate.render(receipt, profile.paperWidthMm, profile.useBitmapFallback)
+                sendBytes(profile, bytes)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không dựng được phiếu in. Hãy thử in lại.")
+            }
+            when (outcome) {
+                is PrintOutcome.Sent -> {
+                    markPrinterUsed(profile.shopId, profile.id)
+                    updateJob(job.copy(printerProfileId = profile.id), PrintJobStatus.SENT, null)
+                    return PrintOutcome.Sent(profile.displayName)
+                }
+                is PrintOutcome.Unknown -> {
+                    updateJob(job.copy(printerProfileId = profile.id), PrintJobStatus.UNKNOWN, "PRINT_UNKNOWN")
+                    return outcome
+                }
+                is PrintOutcome.Failed -> {
+                    lastFailure = outcome
+                    if (!isPreSendFailure(outcome)) {
+                        updateJob(job.copy(printerProfileId = profile.id), PrintJobStatus.FAILED, outcome.errorCode)
+                        return outcome
+                    }
+                }
+            }
         }
-        return outcome
+        val failed = lastFailure as? PrintOutcome.Failed
+        updateJob(
+            job.copy(printerProfileId = candidates.lastOrNull()?.id ?: job.printerProfileId),
+            PrintJobStatus.FAILED,
+            failed?.errorCode ?: "PRINT_FAILED",
+        )
+        return lastFailure
     }
 
     private suspend fun sendBytes(profile: PrinterProfile, bytes: ByteArray): PrintOutcome {
@@ -279,7 +407,7 @@ class PrintService(
         }
         return try {
             val confirmed = transport.send(profile.address, bytes)
-            if (confirmed) PrintOutcome.Sent else PrintOutcome.Unknown
+            if (confirmed) PrintOutcome.Sent() else PrintOutcome.Unknown
         } catch (e: SecurityException) {
             PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth. Hãy cấp quyền Bluetooth cho app trong Cài đặt.")
         } catch (e: java.net.ConnectException) {

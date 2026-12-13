@@ -377,6 +377,7 @@ fun PrinterListScreen(
     profiles: List<PrinterProfile>,
     onAdd: () -> Unit,
     onOpen: (PrinterProfile) -> Unit,
+    lastUsedProfileId: String? = null,
 ) {
     Column(
         Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
@@ -414,7 +415,8 @@ fun PrinterListScreen(
                             Text(
                                 "${profile.paperWidthMm}mm · ${transportLabel(profile.transport)}" +
                                     (if (profile.isEmulator) " · Giả lập dev" else "") +
-                                    if (profile.autoPrint) " · Tự động in" else "",
+                                    (if (profile.autoPrint) " · Tự động in" else "") +
+                                    if (profile.id == lastUsedProfileId) " · Dùng gần nhất" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -819,6 +821,12 @@ fun PrinterConfigScreen(
             FilterChip(selected = paper == 58, onClick = { paper = 58 }, label = { Text("58mm") }, modifier = Modifier.heightIn(min = 48.dp))
             FilterChip(selected = paper == 80, onClick = { paper = 80 }, label = { Text("80mm") }, modifier = Modifier.heightIn(min = 48.dp))
         }
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            "Phiếu bị cắt mép: đổi khổ giấy cho khớp máy in rồi in thử lại. XP-Q200/POS-58 là 58mm; XP-80C/POS-80 là 80mm. Bản in thử có vạch căn mép ở đầu và cuối phiếu để kiểm tra.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Spacer(Modifier.height(Space.lg))
         Text("Kết nối", style = MaterialTheme.typography.titleMedium)
@@ -879,7 +887,7 @@ fun PrinterConfigScreen(
                 Spacer(Modifier.height(Space.md))
                 PrintResultBanner(
                     success = true,
-                    message = "Đã gửi bản in thử. Kiểm tra giấy: chữ tiếng Việt có dấu phải rõ, không vỡ.",
+                    message = "Đã gửi bản in thử. Kiểm tra hai vạch căn mép ở đầu và cuối phiếu có nằm trọn trong giấy không; nếu bị cắt, đổi khổ giấy cho khớp máy rồi in thử lại. Chữ tiếng Việt có dấu phải rõ, không vỡ.",
                 )
             }
             testOutcome is PrintOutcome.Unknown -> {
