@@ -40,9 +40,8 @@ jobs:
           allprojects { tasks.register("printCompileClasspath") { doLast { println configurations.debugCompileClasspath.files.join("\n") } } }
           EOF
           ./gradlew -I /tmp/cp.init.gradle :app:printCompileClasspath > /tmp/cp.txt 2>&1; grep -iE "runtime|appcompat" /tmp/cp.txt | head -30
-          AAR=$(grep "runtime-android" /tmp/cp.txt | head -1); echo "RUNTIME_AAR=$AAR"; unzip -p "$AAR" classes.jar > /tmp/rt.jar; unzip -l /tmp/rt.jar | grep -i "Composable" | head -20; echo "--- transforms ---"; find ~/.gradle/caches -path "*transformed/runtime-android*" -name "classes.jar" 2>/dev/null | head -3
-          TJ=$(find ~/.gradle/caches -path "*transformed/runtime-android*" -name "classes.jar" 2>/dev/null | head -1); echo "TRANSFORM_JAR=$TJ"; unzip -l "$TJ" 2>/dev/null | grep -i "Composable" | head -20
-          echo "--- sdkmanager platforms ---"; "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "platforms;android-36" | head -10
+          grep -E "runtime-annotation" /tmp/cp.txt | head -5; echo "--- AAR contents ---"
+          for A in $(grep -E "compose.runtime/runtime" /tmp/cp.txt); do echo "== $A"; unzip -p "$A" classes.jar > /tmp/x.jar 2>/dev/null; unzip -l /tmp/x.jar 2>/dev/null | grep -E "Composable" | head -5; done
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
