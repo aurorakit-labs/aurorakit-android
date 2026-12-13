@@ -60,6 +60,7 @@ jobs:
           TROVE=$(find ~/.gradle/caches/modules-2 -name "trove4j-*.jar" | head -1)
           echo "STDLIB=$STDLIB COR=$COR TROVE=$TROVE"
           java -cp "$KC:$STDLIB:$COR:$TROVE" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -cp "$APIJAR:$STDLIB" -d /tmp/testout /tmp/Test.kt 2>&1 | head -20; echo "standalone exit=$?"
+          echo "--- unique unresolved ---"; grep -oE "Unresolved reference '[^']+'" /tmp/compile.txt | sort | uniq -c | sort -rn | head -20
           grep -E "^e: |FAILURE|What went wrong" -A2 /tmp/compile.txt | head -20
           true
 
