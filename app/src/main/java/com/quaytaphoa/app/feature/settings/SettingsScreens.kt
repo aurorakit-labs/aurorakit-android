@@ -34,6 +34,9 @@ import java.io.File
 
 /** S20 — Cài đặt / Backup (settings home with links to S18/S19/S21/S17). */
 @Composable
+/** URL chính sách bảo mật công khai (khai trong Play Console và liên kết từ trong app). */
+const val PRIVACY_POLICY_URL = "https://tuanldhe160710.github.io/quay-tap-hoa-privacy/"
+
 fun SettingsScreen(
     shop: Shop?,
     role: Role,
@@ -58,6 +61,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -102,6 +106,51 @@ fun SettingsScreen(
             OutlinedButton(onClick = onOpenPayment, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Text("Thanh toán VietQR")
             }
+        }
+
+        Spacer(Modifier.height(Space.lg))
+        SectionCard(Modifier.fillMaxWidth()) {
+            Text("Thông tin", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(Space.md))
+            OutlinedButton(onClick = { showPrivacyPolicy = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Chính sách bảo mật (Privacy Policy)")
+            }
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                "Dữ liệu bán hàng lưu trên máy này. App không cần Internet để bán hàng.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (showPrivacyPolicy) {
+            AlertDialog(
+                onDismissRequest = { showPrivacyPolicy = false },
+                title = { Text("Chính sách bảo mật") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(
+                            "Quầy Tạp Hóa là ứng dụng bán hàng tại quầy hoạt động không cần Internet. " +
+                                "Toàn bộ dữ liệu cửa hàng, sản phẩm, đơn hàng và thông tin khách hàng do bạn nhập " +
+                                "được lưu ngay trên thiết bị của bạn. Ứng dụng không có máy chủ riêng và không gửi " +
+                                "dữ liệu bán hàng ra ngoài.\n\n" +
+                                "Đồng bộ giữa các quầy chỉ truyền trực tiếp qua mạng Wi-Fi nội bộ của cửa hàng, " +
+                                "không qua Internet. Mã VietQR được tạo ngay trên thiết bị; ứng dụng không xử lý " +
+                                "hay xác minh giao dịch ngân hàng.\n\n" +
+                                "Camera chỉ dùng để quét mã vạch và mã QR ghép quầy. Bluetooth và mạng nội bộ chỉ " +
+                                "dùng để kết nối máy in và ghép quầy. Ứng dụng không truy cập danh bạ, vị trí, " +
+                                "ảnh hay micro; không thu thập dữ liệu cá nhân, không quảng cáo, không theo dõi " +
+                                "và không chia sẻ dữ liệu với bên thứ ba.\n\n" +
+                                "Bạn có thể sao lưu dữ liệu trong Cài đặt. Xóa ứng dụng sẽ xóa toàn bộ dữ liệu " +
+                                "trên thiết bị; hãy sao lưu trước khi xóa. Cập nhật: 13/12/2026.\n\n" +
+                                "Bản đầy đủ: $PRIVACY_POLICY_URL",
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showPrivacyPolicy = false }) { Text("Đóng") }
+                },
+            )
         }
 
         Spacer(Modifier.height(Space.lg))
