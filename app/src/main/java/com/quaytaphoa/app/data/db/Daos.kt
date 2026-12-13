@@ -170,6 +170,12 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE shopId = :shopId")
     suspend fun allByShop(shopId: String): List<OrderEntity>
 
+    @Query("SELECT * FROM orders WHERE shopId = :shopId AND businessDate >= :fromDate AND businessDate <= :toDate ORDER BY createdAtUtc ASC")
+    suspend fun inBusinessDateRange(shopId: String, fromDate: String, toDate: String): List<OrderEntity>
+
+    @Query("SELECT * FROM orders WHERE shopId = :shopId AND deviceId = :deviceId AND businessDate >= :fromDate AND businessDate <= :toDate ORDER BY createdAtUtc ASC")
+    suspend fun inBusinessDateRangeForDevice(shopId: String, deviceId: String, fromDate: String, toDate: String): List<OrderEntity>
+
     @Query("SELECT COUNT(*) FROM orders WHERE shopId = :shopId")
     suspend fun countByShop(shopId: String): Int
 }

@@ -67,6 +67,8 @@ fun ProductListScreen(
     /** Quét mã từ màn Sản phẩm: chủ quầy quét vào kho (thêm/sửa), nhân viên quét để bán. */
     onScan: () -> Unit = {},
     scanContentDescription: String = "Quét mã vạch",
+    /** Nhập sản phẩm theo lô bằng file mẫu CSV; null = ẩn nút (nhân viên). */
+    onImport: (() -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
@@ -101,6 +103,12 @@ fun ProductListScreen(
                 }
             }
             Spacer(Modifier.height(Space.md))
+            if (onImport != null) {
+                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text("Nhập sản phẩm theo lô (file mẫu CSV)")
+                }
+                Spacer(Modifier.height(Space.md))
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it; onSearch(it) },

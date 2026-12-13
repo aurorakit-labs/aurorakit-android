@@ -516,23 +516,12 @@ fun BillScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    order.vietQrPayload?.takeIf { it.isNotEmpty() }?.let { payload ->
-                        Spacer(Modifier.height(Space.sm))
-                        val qrBitmap = remember(payload) { com.quaytaphoa.app.platform.share.QrCode.bitmap(payload, 660) }
-                        Image(
-                            bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "VietQR của đơn này",
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = Space.xxl),
-                            contentScale = ContentScale.Fit,
-                        )
-                        Text(
-                            "VietQR của đơn này",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    // Đơn đã thanh toán không hiện QR nữa; QR chỉ có trên phiếu thanh toán trước khi lưu đơn.
                 }
+            }
+            Spacer(Modifier.height(Space.sm))
+            if (order.status == OrderStatus.PAID) {
+                StatusChip("ĐÃ THANH TOÁN", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Spacer(Modifier.height(Space.md))
             Text("Cảm ơn quý khách!", style = MaterialTheme.typography.bodyMedium)
@@ -550,7 +539,11 @@ fun BillScreen(
             }
             printOutcome is PrintOutcome.Sent -> {
                 Spacer(Modifier.height(Space.md))
-                Text("Đã gửi dữ liệu in tới máy in.", style = MaterialTheme.typography.bodyLarge, color = LocalQthTokens.current.success)
+                Text(
+                    printOutcome.printerName?.let { "Đã gửi dữ liệu in tới máy in $it." } ?: "Đã gửi dữ liệu in tới máy in.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = LocalQthTokens.current.success,
+                )
             }
             printOutcome is PrintOutcome.Unknown -> {
                 Spacer(Modifier.height(Space.md))

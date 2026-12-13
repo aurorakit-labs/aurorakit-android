@@ -28,6 +28,8 @@ data class Receipt(
     val paymentAccountLast4: String? = null,
     /** true khi đây là phiếu thanh toán QR in trước khi lưu đơn. */
     val isPaymentSlip: Boolean = false,
+    /** true khi là bản in thử từ màn cấu hình máy in (có vạch căn mép). */
+    val isTestPrint: Boolean = false,
 ) {
     val orderCode: String get() = receiptNumber
     val statusText: String
@@ -36,6 +38,17 @@ data class Receipt(
             isCancelled -> "Đã hủy"
             else -> "Đã thanh toán"
         }
+
+    /** Chữ chìm chéo trên bản in/PDF: đơn đã thanh toán hoặc đã hủy; phiếu QR chờ thanh toán thì không. */
+    val watermarkText: String?
+        get() = when {
+            isPaymentSlip -> null
+            isCancelled -> "ĐÃ HỦY"
+            else -> "ĐÃ THANH TOÁN"
+        }
+
+    /** Ảnh QR VietQR chỉ hiện trên phiếu thanh toán chưa thanh toán. */
+    val showsQr: Boolean get() = isPaymentSlip && !vietQrPayload.isNullOrEmpty()
 }
 
 data class ReceiptLine(
@@ -85,6 +98,7 @@ object ReceiptFactory {
         sb.appendLine("Thời gian: ${r.dateTimeText}")
         sb.appendLine("Quầy: ${r.counterName ?: ""}")
         sb.appendLine("Trạng thái: ${r.statusText}")
+        r.watermarkText?.let { sb.appendLine("*** $it ***") }
         sb.appendLine("Khách hàng: ${r.customerName ?: "Khách lẻ"}")
         r.customerPhone?.takeIf { it.isNotEmpty() }?.let { sb.appendLine("SĐT khách: $it") }
         r.customerNote?.takeIf { it.isNotEmpty() }?.let { sb.appendLine("Ghi chú: $it") }

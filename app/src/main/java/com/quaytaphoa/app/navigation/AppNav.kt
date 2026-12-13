@@ -27,6 +27,7 @@ import com.quaytaphoa.app.app.AppContainer
 import com.quaytaphoa.app.domain.*
 import com.quaytaphoa.app.feature.*
 import com.quaytaphoa.app.feature.history.OrderDetailScreen
+import com.quaytaphoa.app.feature.history.OrderExportScreen
 import com.quaytaphoa.app.feature.history.OrderListScreen
 import com.quaytaphoa.app.feature.history.RevenueScreen
 import com.quaytaphoa.app.feature.home.OwnerHomeScreen
@@ -41,12 +42,14 @@ import com.quaytaphoa.app.feature.pos.CartScreen
 import com.quaytaphoa.app.feature.pos.CheckoutScreen
 import com.quaytaphoa.app.feature.products.LabelScreen
 import com.quaytaphoa.app.feature.products.ProductEditScreen
+import com.quaytaphoa.app.feature.products.ProductImportScreen
 import com.quaytaphoa.app.feature.products.ProductListScreen
 import com.quaytaphoa.app.feature.scan.ScannerScreen
 import com.quaytaphoa.app.feature.settings.*
 import com.quaytaphoa.app.platform.lan.DiscoveredShop
 import com.quaytaphoa.app.platform.lan.TlsHelper
 import com.quaytaphoa.app.platform.print.PrintOutcome
+import com.quaytaphoa.app.platform.print.PaperWidthInference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -56,6 +59,7 @@ object Routes {
     const val CREATE_SHOP = "s02_create_shop"
     const val HOME = "home" // S03 owner / S04 staff
     const val PRODUCTS = "s05_products"
+    const val PRODUCTS_IMPORT = "s05_import"
     const val PRODUCT_EDIT = "s06_product_edit?productId={productId}&barcode={barcode}"
     const val LABELS = "s07_labels"
     const val SCAN = "s08_scan?capture={capture}"
@@ -63,6 +67,7 @@ object Routes {
     const val CHECKOUT = "s10_checkout"
     const val BILL = "s11_bill/{orderId}"
     const val ORDERS = "s12_orders"
+    const val ORDERS_EXPORT = "s12_export"
     const val ORDER_DETAIL = "s13_order/{orderId}"
     const val REVENUE = "s14_revenue"
     const val FIND_SHOP = "s15_find_shop"
@@ -144,7 +149,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
         posVm.bind(session.currentShop, session.deviceId)
         checkoutVm.bind(session.currentShop, session.deviceId, session.role == Role.STAFF)
         productsVm.bind(session.currentShop?.id)
-        ordersVm.bind(session.currentShop)
+        ordersVm.bind(session.currentShop, session.deviceId, session.role == Role.STAFF)
         lanVm.bindDevices(session.currentShop?.id)
         sessionVm.refreshToday()
         // Vào shop/mở app: quầy nhân viên tự gửi đơn còn chờ về quầy chủ.
@@ -168,16 +173,31 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
         else container.printService.observeProfiles(shop.id)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+    // Kết quả in chỉ thuộc về đơn vừa in: mở đơn cũ từ lịch sử không hiện spinner/cảnh báo của lần in trước.
+    var printOutcomeOrderId by remember { mutableStateOf<String?>(null) }
+    var lastUsedPrinterId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(shop?.id, printerProfiles, printOutcome) {
+        lastUsedPrinterId = shop?.let { container.printService.lastUsedProfileId(it.id) }
+    }
+
     fun printOrder(orderId: String) {
-        val profile = printerProfiles.firstOrNull()
-        if (profile == null) {
+        printOutcomeOrderId = orderId
+        if (printerProfiles.isEmpty()) {
             printOutcome = PrintOutcome.Failed("NO_PRINTER", "Chưa thiết lập máy in")
             return
         }
         printing = true
         scope.launch {
-            printOutcome = settingsVm.printOrder(orderId, profile)
-            printing = false
+            try {
+                printOutcome = settingsVm.printOrder(orderId, printerProfiles)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                printOutcome = PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định. Hãy thử in lại.")
+            } finally {
+                // Luôn tắt trạng thái đang in kể cả khi lỗi, tránh nút in quay mãi.
+                printing = false
+            }
         }
     }
 
@@ -252,6 +272,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                                 searchResults = if (pos.searchQuery.isEmpty()) null else pos.searchResults,
                                 onScan = { scanToCatalog() },
                                 scanContentDescription = "Quét mã để thêm vào kho",
+                                onImport = { navController.navigate(Routes.PRODUCTS_IMPORT) },
                             )
                         }
                         Box(Modifier.weight(1f)) {
@@ -316,7 +337,17 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         if (isStaff) navController.navigate(Routes.scan()) else scanToCatalog()
                     },
                     scanContentDescription = if (isStaff) "Quét mã để bán hàng" else "Quét mã để thêm vào kho",
+                    onImport = if (isStaff) null else ({ navController.navigate(Routes.PRODUCTS_IMPORT) }),
                 )
+            }
+            composable(Routes.PRODUCTS_IMPORT) {
+                if (shop != null && !isStaff) {
+                    ProductImportScreen(
+                        products = productList,
+                        onImport = { rows, updateExisting -> productsVm.importProducts(shop.id, rows, updateExisting) },
+                        onDone = { navController.popBackStack() },
+                    )
+                }
             }
             composable(
                 Routes.PRODUCT_EDIT,
@@ -422,13 +453,22 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         onConfirm = {
                             checkoutVm.checkout(shop, session.deviceId, session.role, isStaff) { order ->
                                 printOutcome = null
-                                // Auto-print (Pro) after the order is committed.
-                                val autoProfile = printerProfiles.firstOrNull { it.autoPrint }
-                                if (session.isPro && autoProfile != null) {
+                                printOutcomeOrderId = order.id
+                                // Tự động in (Pro) chỉ chạy ngay sau khi thanh toán trong luồng bán này;
+                                // mở đơn cũ từ lịch sử không bao giờ tự in. Ưu tiên máy dùng gần nhất,
+                                // máy lỗi trước khi gửi thì tự thử máy tiếp theo.
+                                if (session.isPro && printerProfiles.any { it.autoPrint }) {
                                     scope.launch {
                                         printing = true
-                                        printOutcome = settingsVm.printOrder(order.id, autoProfile)
-                                        printing = false
+                                        try {
+                                            printOutcome = settingsVm.printOrder(order.id, printerProfiles)
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            printOutcome = PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định. Hãy thử in lại.")
+                                        } finally {
+                                            printing = false
+                                        }
                                     }
                                 }
                                 sessionVm.refreshToday()
@@ -451,18 +491,29 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                 val orderId = entry.arguments?.getString("orderId") ?: ""
                 var order by remember { mutableStateOf<Order?>(null) }
                 LaunchedEffect(orderId) { order = ordersVm.loadOrder(orderId) }
+                // Rời màn phiếu: xóa kết quả in của đơn này để mở lại đơn sau này
+                // không hiện lại thông báo của lần in cũ.
+                DisposableEffect(orderId) {
+                    onDispose {
+                        if (printOutcomeOrderId == orderId) {
+                            printOutcome = null
+                            printOutcomeOrderId = null
+                        }
+                    }
+                }
                 val currentOrder = order
                 if (currentOrder != null && shop != null) {
                     BillScreen(
                         order = currentOrder,
                         shop = shop,
-                        printOutcome = printOutcome,
-                        printing = printing,
+                        printOutcome = if (printOutcomeOrderId == currentOrder.id) printOutcome else null,
+                        printing = printing && printOutcomeOrderId == currentOrder.id,
                         hasPrinter = printerProfiles.isNotEmpty(),
                         onPrint = { printOrder(currentOrder.id) },
                         onNewOrder = {
                             checkoutVm.reset()
                             printOutcome = null
+                            printOutcomeOrderId = null
                             navController.navigate(Routes.scan()) {
                                 popUpTo(Routes.HOME)
                             }
@@ -470,6 +521,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         onGoHome = {
                             checkoutVm.reset()
                             printOutcome = null
+                            printOutcomeOrderId = null
                             navigateTab(Routes.HOME)
                         },
                         onViewOrder = { navController.navigate(Routes.orderDetail(currentOrder.id)) },
@@ -485,7 +537,16 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                     isStaff = isStaff,
                     onLoadMore = { ordersVm.loadNextPage() },
                     onOpen = { navController.navigate(Routes.orderDetail(it.id)) },
+                    onExport = { navController.navigate(Routes.ORDERS_EXPORT) },
                 )
+            }
+            composable(Routes.ORDERS_EXPORT) {
+                if (shop != null) {
+                    OrderExportScreen(
+                        shop = shop,
+                        loadOrders = { from, to -> ordersVm.exportOrders(from, to) },
+                    )
+                }
             }
             composable(
                 Routes.ORDER_DETAIL,
@@ -495,14 +556,24 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                 var order by remember { mutableStateOf<Order?>(null) }
                 var reload by remember { mutableStateOf(0) }
                 LaunchedEffect(orderId, reload) { order = ordersVm.loadOrder(orderId) }
+                // Rời màn chi tiết đơn: xóa kết quả in của đơn này để mở lại đơn
+                // sau này không hiện lại thông báo của lần in cũ.
+                DisposableEffect(orderId) {
+                    onDispose {
+                        if (printOutcomeOrderId == orderId) {
+                            printOutcome = null
+                            printOutcomeOrderId = null
+                        }
+                    }
+                }
                 val currentOrder = order
                 if (currentOrder != null && shop != null) {
                     OrderDetailScreen(
                         order = currentOrder,
                         shop = shop,
                         isOwner = !isStaff,
-                        printOutcome = printOutcome,
-                        printing = printing,
+                        printOutcome = if (printOutcomeOrderId == currentOrder.id) printOutcome else null,
+                        printing = printing && printOutcomeOrderId == currentOrder.id,
                         onPrint = { printOrder(currentOrder.id) },
                         onCancel = { reason -> ordersVm.cancel(currentOrder.id, reason, session.deviceId, session.role) },
                         onCancelled = {
@@ -712,6 +783,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         navController.navigate(Routes.PRINTER_SEARCH)
                     },
                     onOpen = { navController.navigate(Routes.printerConfig(it.id)) },
+                    lastUsedProfileId = lastUsedPrinterId,
                 )
             }
             composable(Routes.PRINTER_SEARCH) {
@@ -724,7 +796,9 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                             id = UUID.randomUUID().toString(),
                             shopId = currentShop.id,
                             displayName = discovered.name,
-                            paperWidthMm = 58,
+                            // Tự suy khổ giấy theo tên máy (XP-Q200→58mm, XP-80C→80mm…);
+                            // người dùng đổi lại được ở màn cấu hình.
+                            paperWidthMm = PaperWidthInference.infer(discovered.name, discovered.transport),
                             transport = discovered.transport,
                             address = discovered.address,
                             modelName = discovered.name,
@@ -761,8 +835,15 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         onTest = { candidate ->
                             testing = true
                             scope.launch {
-                                testOutcome = settingsVm.printTest(candidate, shop?.name ?: "Quầy Tạp Hóa")
-                                testing = false
+                                try {
+                                    testOutcome = settingsVm.printTest(candidate, shop?.name ?: "Quầy Tạp Hóa")
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    testOutcome = PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in thử không xác định. Hãy thử lại.")
+                                } finally {
+                                    testing = false
+                                }
                             }
                         },
                         onDelete = {

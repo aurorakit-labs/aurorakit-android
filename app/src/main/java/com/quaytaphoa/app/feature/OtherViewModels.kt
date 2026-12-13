@@ -51,6 +51,10 @@ class ProductsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Nhập sản phẩm theo lô từ file CSV mẫu; danh sách tự cập nhật qua Flow sau khi nhập. */
+    suspend fun importProducts(shopId: String, rows: List<com.quaytaphoa.app.domain.ImportRow>, updateExisting: Boolean): com.quaytaphoa.app.domain.ImportReport =
+        container.products.importProducts(shopId, rows, updateExisting)
+
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -68,12 +72,15 @@ class OrdersViewModel(private val container: AppContainer) : ViewModel() {
     val revenue: StateFlow<RevenueRepository.DayRevenue?> = _revenue
 
     private var shop: Shop? = null
+    private var exportDeviceId: String? = null
     private var offset = 0
     private val pageSize = 30
     var endReached: Boolean = false
         private set
 
-    fun bind(shop: Shop?) {
+    fun bind(shop: Shop?, deviceId: String? = null, isStaff: Boolean = false) {
+        // Nhân viên chỉ xuất đơn của thiết bị mình, như phạm vi lịch sử của máy nhân viên.
+        exportDeviceId = if (isStaff) deviceId else null
         if (this.shop?.id == shop?.id) return
         this.shop = shop
         offset = 0
@@ -83,6 +90,12 @@ class OrdersViewModel(private val container: AppContainer) : ViewModel() {
             loadNextPage()
             refreshRevenue()
         }
+    }
+
+    /** Đơn trong khoảng ngày kinh doanh (yyyy-MM-dd) để xuất báo cáo. */
+    suspend fun exportOrders(fromDate: String, toDate: String): List<Order> {
+        val currentShop = shop ?: return emptyList()
+        return container.orders.ordersInRange(currentShop.id, fromDate, toDate, exportDeviceId)
     }
 
     fun loadNextPage() {
@@ -327,8 +340,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         return result
     }
 
-    suspend fun printOrder(orderId: String, profile: PrinterProfile): PrintOutcome =
-        container.printService.printOrder(orderId, profile)
+    /** In đơn: ưu tiên máy in dùng thành công gần nhất, lỗi trước khi gửi thì thử máy tiếp theo. */
+    suspend fun printOrder(orderId: String, profiles: List<PrinterProfile>): PrintOutcome =
+        container.printService.printOrder(orderId, profiles)
 
     suspend fun printTest(profile: PrinterProfile, shopName: String): PrintOutcome =
         container.printService.printTest(profile, shopName)

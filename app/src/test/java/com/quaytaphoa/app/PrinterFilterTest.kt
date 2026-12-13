@@ -1,6 +1,8 @@
 package com.quaytaphoa.app
 
 import com.quaytaphoa.app.feature.lan.parseInviteCode
+import com.quaytaphoa.app.domain.PrinterTransport
+import com.quaytaphoa.app.platform.print.PaperWidthInference
 import com.quaytaphoa.app.platform.print.PrinterDeviceFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +57,43 @@ class PrinterFilterTest {
         assertFalse(PrinterDeviceFilter.isLikelyPrinter(null, 0, 0))
         assertFalse(PrinterDeviceFilter.isLikelyPrinter("", 0, 0))
         assertFalse(PrinterDeviceFilter.isLikelyPrinter("Thiết bị không tên", 0, 0))
+    }
+}
+
+class PaperWidthInferenceTest {
+
+    @Test
+    fun `infers 58mm from known model names`() {
+        assertEquals(58, PaperWidthInference.infer("XP-Q200", PrinterTransport.SPP))
+        assertEquals(58, PaperWidthInference.infer("POS-58", PrinterTransport.BLE))
+        assertEquals(58, PaperWidthInference.infer("MTP-2", PrinterTransport.SPP))
+        assertEquals(58, PaperWidthInference.infer("RPP02N", PrinterTransport.BLE))
+        assertEquals(58, PaperWidthInference.infer("PT-210", PrinterTransport.SPP))
+    }
+
+    @Test
+    fun `infers 80mm from known model names`() {
+        assertEquals(80, PaperWidthInference.infer("XP-80C", PrinterTransport.LAN))
+        assertEquals(80, PaperWidthInference.infer("POS80", PrinterTransport.SPP))
+        assertEquals(80, PaperWidthInference.infer("Máy in 80mm", PrinterTransport.BLE))
+        assertEquals(80, PaperWidthInference.infer("Rongta RP80", PrinterTransport.SPP))
+        assertEquals(80, PaperWidthInference.infer("Q80", PrinterTransport.BLE))
+        assertEquals(80, PaperWidthInference.infer("POS-80", PrinterTransport.LAN))
+    }
+
+    @Test
+    fun `model names containing 580 are 58mm not 80mm`() {
+        // "580" chứa "80" nhưng là máy 58mm: dấu hiệu 58 phải thắng dấu hiệu 80.
+        assertEquals(58, PaperWidthInference.infer("POS-580", PrinterTransport.SPP))
+        assertEquals(58, PaperWidthInference.infer("XP-580", PrinterTransport.BLE))
+        assertEquals(58, PaperWidthInference.infer("Printer 580", PrinterTransport.SPP))
+    }
+
+    @Test
+    fun `defaults by transport when name is unknown`() {
+        assertEquals(80, PaperWidthInference.infer("Printer", PrinterTransport.LAN))
+        assertEquals(58, PaperWidthInference.infer("Printer", PrinterTransport.SPP))
+        assertEquals(58, PaperWidthInference.infer("Printer", PrinterTransport.BLE))
     }
 }
 
