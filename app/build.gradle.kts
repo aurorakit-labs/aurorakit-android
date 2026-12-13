@@ -46,9 +46,17 @@ android {
     }
 }
 
+// AppCompat 1.7.1 tham chiếu android:attr/segmentedButtonStyle (chưa có trong platform 36 trên CI) -> ghim 1.7.0.
+configurations.configureEach {
+    resolutionStrategy {
+        force("androidx.appcompat:appcompat:1.7.0")
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.runtime)
