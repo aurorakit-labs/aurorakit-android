@@ -26,7 +26,7 @@ jobs:
       - name: Install SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
 
       - name: Bootstrap Gradle wrapper if needed
         run: |
@@ -38,12 +38,12 @@ jobs:
         run: |
           set +e
           cat > /tmp/kcp.init.gradle <<'EOF'
-          allprojects { tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { doFirst { println "KOTLIN_CP_START"; classpath.files.each { println it }; println "KOTLIN_CP_END" } } }
+          allprojects { tasks.matching { it.name == "compileDebugKotlin" }.configureEach { doFirst { println "KOTLIN_CP_START"; classpath.files.each { println it }; println "KOTLIN_CP_END" } } }
           EOF
           ./gradlew -I /tmp/kcp.init.gradle :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"
           sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "runtime|compose" | head -30
           echo "--- kotlin cp total ---"; sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | wc -l
-          grep -E "^e: " /tmp/compile.txt | head -5
+          grep -E "^e: |FAILURE|What went wrong" -A2 /tmp/compile.txt | head -20
           true
 
       - name: Run unit tests
