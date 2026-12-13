@@ -18,6 +18,16 @@ object BusinessDate {
 
     fun today(timezone: String, nowUtc: Long = System.currentTimeMillis()): String = of(nowUtc, timezone)
 
+    /** Ngày nghiệp vụ cách hôm nay [days] ngày (0 = hôm nay), theo múi giờ shop. */
+    fun daysAgo(timezone: String, days: Int, nowUtc: Long = System.currentTimeMillis()): String {
+        val zone = try {
+            ZoneId.of(timezone)
+        } catch (e: Exception) {
+            ZoneId.of(DEFAULT_TIMEZONE)
+        }
+        return Instant.ofEpochMilli(nowUtc).atZone(zone).minusDays(days.toLong()).format(fmt)
+    }
+
     fun formatDisplayDateTime(epochMillisUtc: Long, timezone: String): String {
         val zone = try {
             ZoneId.of(timezone)

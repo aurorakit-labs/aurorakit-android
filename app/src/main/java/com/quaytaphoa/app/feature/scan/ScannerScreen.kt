@@ -191,7 +191,9 @@ fun ScannerScreen(
                                         onPlus = { onSetQuantity(line, line.quantity + 1) },
                                         productName = line.productNameSnapshot,
                                     )
-                                    MoneyText(line.lineTotalVnd, style = MaterialTheme.typography.titleMedium)
+                                    Box(Modifier.width(104.dp), contentAlignment = Alignment.CenterEnd) {
+                                        MoneyText(line.lineTotalVnd, style = MaterialTheme.typography.titleMedium)
+                                    }
                                 }
                             }
                         }

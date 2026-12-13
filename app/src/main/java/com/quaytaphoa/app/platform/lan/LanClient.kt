@@ -165,6 +165,29 @@ class LanClient(
         startSyncLoop()
     }
 
+    /**
+     * Tìm quầy chủ đã ghép trên Wi-Fi hiện tại trong tối đa [timeoutMs].
+     * Trả null nếu không thấy (khác mạng, máy chủ chưa mở quầy chung…).
+     */
+    suspend fun discoverHost(shopId: String, timeoutMs: Long = 5_000): DiscoveredShop? {
+        val wasDiscovering = _state.value.discovering
+        startDiscovery()
+        try {
+            var waited = 0L
+            while (waited < timeoutMs) {
+                val match = _state.value.shops.firstOrNull { it.shopId == shopId }
+                    ?: _state.value.shops.firstOrNull { shopId.isEmpty() }
+                if (match != null) return match
+                delay(200)
+                waited += 200
+            }
+            return _state.value.shops.firstOrNull { it.shopId == shopId }
+        } finally {
+            // Chỉ dừng quét nếu chính lần tìm này đã bật, tránh tắt quét của màn Tìm shop.
+            if (!wasDiscovering) stopDiscovery()
+        }
+    }
+
     fun disconnect() {
         syncJob?.cancel()
         runCatching { socket?.close() }

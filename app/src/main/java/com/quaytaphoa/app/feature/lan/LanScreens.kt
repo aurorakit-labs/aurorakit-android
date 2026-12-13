@@ -24,6 +24,18 @@ import com.quaytaphoa.app.platform.share.QrCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Trích mã mời 6 số từ nội dung QR quét được.
+ * Chấp nhận payload chuẩn "quaytaphoa://pair?code=XXXXXX" (cả hai nền tảng),
+ * định dạng cũ "quaytaphoa-pair:XXXXXX" và mã 6 số thuần.
+ */
+fun parseInviteCode(scanned: String): String {
+    val text = scanned.trim()
+    val fromParam = text.substringAfter("code=", "").takeWhile { it.isDigit() }
+    if (fromParam.length >= 6) return fromParam.take(6)
+    return text.filter { it.isDigit() }.take(6)
+}
+
 /** S15 — Tìm shop (NSD discovery on the local network). */
 @Composable
 fun FindShopScreen(
@@ -32,10 +44,22 @@ fun FindShopScreen(
     onStopDiscovery: () -> Unit,
     onSelect: (DiscoveredShop) -> Unit,
     onManualJoin: () -> Unit,
+    onScanQr: ((String) -> Unit) -> Unit = {},
+    onJoinWithCode: (DiscoveredShop, String) -> Unit = { shop, _ -> onSelect(shop) },
 ) {
     DisposableEffect(Unit) {
         onStartDiscovery()
         onDispose { onStopDiscovery() }
+    }
+    // rememberSaveable: giữ mã đã quét khi quay lại từ màn quét; xóa sau khi dùng để không vào lại vòng lặp.
+    var scannedCode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    // Quét QR xong mà chỉ thấy đúng một quầy chủ thì vào thẳng màn tham gia với mã điền sẵn.
+    LaunchedEffect(clientState.shops, scannedCode) {
+        val code = scannedCode ?: return@LaunchedEffect
+        if (code.length == 6 && clientState.shops.size == 1) {
+            scannedCode = null
+            onJoinWithCode(clientState.shops.first(), code)
+        }
     }
     Column(
         Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
@@ -47,6 +71,26 @@ fun FindShopScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(Space.lg))
+        OutlinedButton(
+            onClick = {
+                onScanQr { scanned -> scannedCode = parseInviteCode(scanned) }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) { Text("Quét QR mã mời trên máy chủ") }
+        scannedCode?.let { code ->
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                when {
+                    code.length != 6 -> "QR vừa quét không chứa mã mời 6 số. Hãy quét QR trên màn Quầy chung của máy chủ."
+                    clientState.shops.isEmpty() -> "Đã quét mã mời $code. Đang chờ thấy quầy chủ — đảm bảo chủ đã mở Quầy chung và hai máy cùng Wi-Fi."
+                    clientState.shops.size > 1 -> "Đã quét mã mời $code. Chạm vào quầy của bạn bên dưới để tham gia."
+                    else -> "Đã quét mã mời $code."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (code.length == 6) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+        }
         Spacer(Modifier.height(Space.lg))
         if (clientState.discovering) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -70,7 +114,15 @@ fun FindShopScreen(
         } else {
             clientState.shops.forEach { shop ->
                 Card(
-                    onClick = { onSelect(shop) },
+                    onClick = {
+                        val code = scannedCode
+                        if (code != null && code.length == 6) {
+                            scannedCode = null
+                            onJoinWithCode(shop, code)
+                        } else {
+                            onSelect(shop)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -101,8 +153,10 @@ fun JoinShopScreen(
     onPair: suspend (String) -> Result<String>,
     onJoined: () -> Unit,
     onScanQr: ((String) -> Unit) -> Unit,
+    /** Mã mời điền sẵn khi quét QR từ màn Tìm shop. */
+    prefilledCode: String = "",
 ) {
-    var code by remember { mutableStateOf("") }
+    var code by remember(prefilledCode) { mutableStateOf(prefilledCode) }
     var error by remember { mutableStateOf<String?>(null) }
     var pairing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -138,8 +192,8 @@ fun JoinShopScreen(
         OutlinedButton(
             onClick = {
                 onScanQr { scanned ->
-                    // QR content: quaytaphoa-pair:<code>
-                    code = scanned.removePrefix("quaytaphoa-pair:").filter { it.isDigit() }.take(6)
+                    code = parseInviteCode(scanned)
+                    error = null
                 }
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -246,9 +300,25 @@ fun SharedCounterScreen(
                 } else {
                     InviteCodeView(hostState.inviteCode, hostState.inviteExpiresAtUtc)
                     Spacer(Modifier.height(Space.sm))
-                    TextButton(onClick = onGenerateInvite) { Text("Tạo mã mới") }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = onGenerateInvite) { Text("Tạo mã mới") }
+                    }
                 }
             }
+        }
+
+        Spacer(Modifier.height(Space.lg))
+        SectionCard(Modifier.fillMaxWidth()) {
+            Text("Cách quầy chung hoạt động", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                "• Ghép một lần: nhân viên quét QR hoặc nhập mã 6 số, chủ xác nhận trên máy này. Máy chủ cấp mã quầy riêng (Q02, Q03…) để mã đơn không trùng khi nhiều quầy bán cùng lúc.\n" +
+                    "• Máy đã ghép tự kết nối lại mỗi khi cùng Wi-Fi với máy chủ — không cần nhập mã nữa. Mã mời chỉ dùng cho lần ghép đầu (hoặc khi chủ đã thu hồi thiết bị).\n" +
+                    "• Đơn của quầy nhân viên tự gửi về máy chủ ngay khi có kết nối; máy chủ chỉ xác nhận sau khi đã lưu đơn. Mất mạng thì đơn xếp hàng trên máy nhân viên và gửi tiếp khi có mạng, mỗi đơn chỉ tính một lần nên không trùng.\n" +
+                    "• Nhân viên vẫn bán offline bình thường khi máy chủ tắt hoặc khác Wi-Fi; đơn sẽ tự đồng bộ khi gặp lại quầy chủ.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Spacer(Modifier.height(Space.xl))
@@ -308,14 +378,30 @@ fun SharedCounterScreen(
 private fun InviteCodeView(code: String, expiresAtUtc: Long) {
     var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(code) {
-        qrBitmap = withContext(Dispatchers.Default) { QrCode.bitmap("quaytaphoa-pair:$code", 360) }
+        // Payload chuẩn chung hai nền tảng: quaytaphoa://pair?code=XXXXXX
+        qrBitmap = withContext(Dispatchers.Default) { QrCode.bitmap("quaytaphoa://pair?code=$code", 360) }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Text("Mã mời cho nhân viên", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(code, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         qrBitmap?.let {
-            Image(it.asImageBitmap(), contentDescription = "QR mã mời ghép quầy", modifier = Modifier.size(180.dp))
+            Surface(
+                color = androidx.compose.ui.graphics.Color.White,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            ) {
+                Image(
+                    it.asImageBitmap(),
+                    contentDescription = "QR mã mời ghép quầy",
+                    modifier = Modifier.size(196.dp).padding(Space.md),
+                )
+            }
         }
+        Spacer(Modifier.height(Space.xs))
+        Text(
+            "Nhân viên quét QR này hoặc nhập mã 6 số — chỉ cần ghép một lần.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val remaining = ((expiresAtUtc - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
         Text(
             "Mã hết hạn sau ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}. Không chia sẻ mã ngoài nhân viên.",

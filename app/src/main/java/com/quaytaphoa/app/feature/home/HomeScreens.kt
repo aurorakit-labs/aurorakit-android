@@ -89,6 +89,7 @@ fun StaffHomeScreen(
     onSearch: () -> Unit,
     onCart: () -> Unit,
     onMyOrders: () -> Unit,
+    onSyncNow: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.lg),
@@ -112,6 +113,18 @@ fun StaffHomeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (pendingSendCount > 0) {
+                Spacer(Modifier.height(Space.sm))
+                Text(
+                    "App tự gửi khi gặp quầy chủ trong cùng Wi-Fi. Bấm Đồng bộ ngay để thử gửi ngay bây giờ.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(Space.sm))
+                OutlinedButton(onClick = onSyncNow, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Đồng bộ ngay")
                 }
             }
         }

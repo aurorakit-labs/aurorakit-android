@@ -12,10 +12,13 @@ import com.quaytaphoa.app.platform.lan.ClientState
 import com.quaytaphoa.app.platform.lan.DiscoveredShop
 import com.quaytaphoa.app.platform.lan.HostState
 import com.quaytaphoa.app.platform.print.PrintOutcome
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
@@ -177,6 +180,39 @@ class LanViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun stopDiscovery() = container.lanClient?.stopDiscovery()
+
+    private var autoSyncJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Tự đồng bộ quầy nhân viên: còn đơn chờ trong outbox thì tìm quầy chủ trong Wi-Fi
+     * (~5 giây), kết nối lại và gửi; chưa gửi hết thì thử lại sau 30 giây.
+     * Gọi sau khi bán xong, khi vào shop/mở app và khi app trở lại foreground.
+     * Nút "Đồng bộ ngay" thủ công gọi cùng hàm này.
+     */
+    fun scheduleAutoSync() {
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch {
+            container.ensureLan()
+            val client = container.lanClient ?: return@launch
+            while (isActive) {
+                val shopId = container.prefs.hostShopId.first() ?: return@launch
+                if (container.db.outboxDao().pending().isEmpty()) return@launch
+                val fingerprint = container.prefs.hostFingerprint.first()
+                val host = client.discoverHost(shopId, 5_000)
+                if (host != null && fingerprint != null) {
+                    client.reconnect(host, fingerprint)
+                    // Chờ vòng đồng bộ gửi hết (tối đa ~25 giây) trước khi quyết định thử lại.
+                    var waited = 0
+                    while (waited < 25_000 && container.db.outboxDao().pending().isNotEmpty()) {
+                        delay(1_000)
+                        waited += 1_000
+                    }
+                }
+                if (container.db.outboxDao().pending().isEmpty()) return@launch
+                delay(30_000)
+            }
+        }
+    }
 
     suspend fun pair(shop: DiscoveredShop, inviteCode: String): Result<String> {
         container.ensureLan()

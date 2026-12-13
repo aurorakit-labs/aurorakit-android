@@ -2,6 +2,7 @@ package com.quaytaphoa.app.feature.products
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +31,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Hình đại diện chữ cái đầu với màu theo tên, giúp danh sách đỡ đơn điệu và dễ quét mắt. */
+@Composable
+private fun ProductAvatar(name: String) {
+    val palette = listOf(
+        androidx.compose.ui.graphics.Color(0xFF075D56),
+        androidx.compose.ui.graphics.Color(0xFF177245),
+        androidx.compose.ui.graphics.Color(0xFF8A5A00),
+        androidx.compose.ui.graphics.Color(0xFF21598C),
+        androidx.compose.ui.graphics.Color(0xFF732E73),
+        androidx.compose.ui.graphics.Color(0xFF993F33),
+    )
+    val color = palette[kotlin.math.abs(name.sumOf { it.code }) % palette.size]
+    Box(
+        modifier = Modifier.size(44.dp).background(color, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.trim().firstOrNull()?.uppercase() ?: "?",
+            style = MaterialTheme.typography.titleMedium,
+            color = androidx.compose.ui.graphics.Color.White,
+        )
+    }
+}
+
 /** S05 — Danh mục sản phẩm. */
 @Composable
 fun ProductListScreen(
@@ -38,6 +64,9 @@ fun ProductListScreen(
     onLabels: () -> Unit,
     onSearch: (String) -> Unit,
     searchResults: List<Product>?,
+    /** Quét mã từ màn Sản phẩm: chủ quầy quét vào kho (thêm/sửa), nhân viên quét để bán. */
+    onScan: () -> Unit = {},
+    scanContentDescription: String = "Quét mã vạch",
 ) {
     var query by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
@@ -45,13 +74,30 @@ fun ProductListScreen(
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(Space.lg)) {
+            // Tiêu đề lớn kèm nút chức năng ngang hàng: Tem và Thêm nổi bật.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sản phẩm", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = onLabels, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Label, contentDescription = "In tem sản phẩm")
+                Column(Modifier.weight(1f)) {
+                    Text("Sản phẩm", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        "${visible.size} sản phẩm",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                IconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Add, contentDescription = "Thêm sản phẩm")
+                OutlinedButton(onClick = onScan, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = scanContentDescription)
+                }
+                Spacer(Modifier.width(Space.sm))
+                OutlinedButton(onClick = onLabels, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.Label, contentDescription = null)
+                    Spacer(Modifier.width(Space.xs))
+                    Text("Tem")
+                }
+                Spacer(Modifier.width(Space.sm))
+                Button(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(Space.xs))
+                    Text("Thêm")
                 }
             }
             Spacer(Modifier.height(Space.md))
@@ -70,11 +116,10 @@ fun ProductListScreen(
             }
         }
         if (visible.isEmpty()) {
+            // Chỉ một nút Thêm ở thanh tiêu đề; trạng thái trống không lặp lại nút.
             EmptyState(
                 title = "Chưa có sản phẩm",
-                message = "Thêm sản phẩm đầu tiên để bắt đầu bán hàng.",
-                actionText = "Thêm sản phẩm",
-                onAction = onAdd,
+                message = "Bấm Thêm ở trên để tạo sản phẩm đầu tiên, hoặc quét mã vạch để thêm nhanh vào kho.",
             )
         } else {
             LazyColumn(
@@ -92,6 +137,8 @@ fun ProductListScreen(
                             Modifier.padding(Space.lg).heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            ProductAvatar(product.name)
+                            Spacer(Modifier.width(Space.md))
                             Column(Modifier.weight(1f)) {
                                 Text(product.name, style = MaterialTheme.typography.titleMedium)
                                 product.productDescription?.takeIf { it.isNotBlank() }?.let { description ->
@@ -99,16 +146,21 @@ fun ProductListScreen(
                                         description,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                     )
                                 }
-                                Text(
-                                    product.primaryBarcode?.let { "Mã: $it" } ?: "Chưa có mã vạch",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (product.isHidden) {
-                                    StatusChip("Đã ẩn", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        product.primaryBarcode?.let { "Mã: $it" } ?: "Chưa có mã vạch",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (product.isHidden) {
+                                        Spacer(Modifier.width(Space.sm))
+                                        StatusChip("Đã ẩn", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                             MoneyText(product.priceVnd)
@@ -127,13 +179,15 @@ fun ProductEditScreen(
     onSave: suspend (name: String, priceVnd: Long, barcode: String?, isHidden: Boolean, productDescription: String?) -> DomainResult<Product>,
     onSaved: () -> Unit,
     onScanBarcode: ((String) -> Unit) -> Unit,
+    /** Mã vạch điền sẵn khi quét từ màn Sản phẩm để thêm sản phẩm mới vào kho. */
+    initialBarcode: String = "",
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var description by remember { mutableStateOf(existing?.productDescription ?: "") }
     var priceText by remember { mutableStateOf(existing?.priceVnd?.let { com.quaytaphoa.app.domain.Money.groupedInput(it.toString()) } ?: "") }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    var barcode by remember { mutableStateOf(existing?.primaryBarcode ?: "") }
+    var barcode by remember(existing?.id, initialBarcode) { mutableStateOf(existing?.primaryBarcode ?: initialBarcode) }
     var isHidden by remember { mutableStateOf(existing?.isHidden ?: false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var priceError by remember { mutableStateOf<String?>(null) }

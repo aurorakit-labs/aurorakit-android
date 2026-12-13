@@ -157,7 +157,33 @@ data class DiscoveredPrinter(
     val transport: PrinterTransport,
     val bonded: Boolean,
     val isEmulator: Boolean = false,
+    /** false = thiết bị Bluetooth không giống máy in (MacBook, tai nghe…), ẩn mặc định ở màn tìm kiếm. */
+    val likelyPrinter: Boolean = true,
 )
+
+/**
+ * Nhận diện máy in Bluetooth đã ghép: lớp thiết bị imaging/máy in, hoặc tên chứa từ khóa máy in.
+ * Hàm thuần (không gọi API Android) để kiểm thử bằng unit test JVM.
+ * Hằng số lớp khớp android.bluetooth.BluetoothClass: Major.IMAGING = 0x0600, Device IMAGING_PRINTER = 0x0680.
+ */
+object PrinterDeviceFilter {
+    const val MAJOR_CLASS_IMAGING = 0x0600
+    const val DEVICE_CLASS_IMAGING_PRINTER = 0x0680
+
+    private val nameKeywords = listOf(
+        "printer", "xprinter", "xp-", "pos", "rpp", "mtp", "gp-", "pt-", "thermal", "rongta",
+        "hprt", "goojprt", "munbyn", "netum", "phomemo", "peripage", "jolimark", "sprt", "zj-",
+        "mpt", "p58", "p80", "58mm", "80mm", "gprinter", "idprt", "sewoo", "bixolon", "epson",
+        "citizen", "hoin", "label", "btprinter",
+    )
+
+    fun isLikelyPrinter(name: String?, majorDeviceClass: Int, deviceClass: Int): Boolean {
+        if (deviceClass == DEVICE_CLASS_IMAGING_PRINTER || majorDeviceClass == MAJOR_CLASS_IMAGING) return true
+        val lowered = name?.trim()?.lowercase().orEmpty()
+        if (lowered.isEmpty()) return false
+        return nameKeywords.any { lowered.contains(it) }
+    }
+}
 
 /**
  * PrintService: creates print jobs (queued -> sending -> sent/failed/unknown),
@@ -255,11 +281,29 @@ class PrintService(
             val confirmed = transport.send(profile.address, bytes)
             if (confirmed) PrintOutcome.Sent else PrintOutcome.Unknown
         } catch (e: SecurityException) {
-            PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth")
+            PrintOutcome.Failed("PERMISSION_DENIED", "Chưa cấp quyền Bluetooth. Hãy cấp quyền Bluetooth cho app trong Cài đặt.")
+        } catch (e: java.net.ConnectException) {
+            PrintOutcome.Failed(
+                "PRINTER_CONNECTION_FAILED",
+                if (profile.transport == PrinterTransport.LAN) {
+                    "Không kết nối được tới ${profile.address}. Kiểm tra máy in/giả lập đã mở và điện thoại cùng mạng Wi-Fi."
+                } else {
+                    "Không kết nối được máy in Bluetooth. Hãy bật máy in, đưa lại gần và thử lại."
+                },
+            )
+        } catch (e: java.net.SocketTimeoutException) {
+            PrintOutcome.Failed(
+                "PRINTER_TIMEOUT",
+                if (profile.transport == PrinterTransport.LAN) {
+                    "Máy in không phản hồi. Kiểm tra IP/cổng ${profile.address} và máy giả lập hoặc máy in LAN đã mở."
+                } else {
+                    "Máy in Bluetooth không phản hồi. Hãy kiểm tra máy in đã bật, còn giấy và ở gần điện thoại."
+                },
+            )
         } catch (e: IOException) {
-            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không kết nối được máy in")
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Không kết nối được máy in. Kiểm tra máy in đã bật và còn giấy.")
         } catch (e: Exception) {
-            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định")
+            PrintOutcome.Failed("PRINT_FAILED", e.message ?: "Lỗi in không xác định. Hãy thử in lại.")
         }
     }
 
@@ -286,11 +330,17 @@ class PrintService(
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return emptyList()
         return try {
             adapter.bondedDevices.map { device: BluetoothDevice ->
+                val deviceClass = device.bluetoothClass
                 DiscoveredPrinter(
-                    name = device.name ?: "Máy in Bluetooth",
+                    name = device.name ?: "Thiết bị không tên",
                     address = device.address,
                     transport = PrinterTransport.SPP,
                     bonded = true,
+                    likelyPrinter = PrinterDeviceFilter.isLikelyPrinter(
+                        name = device.name,
+                        majorDeviceClass = deviceClass?.majorDeviceClass ?: 0,
+                        deviceClass = deviceClass?.deviceClass ?: 0,
+                    ),
                 )
             }
         } catch (e: SecurityException) {

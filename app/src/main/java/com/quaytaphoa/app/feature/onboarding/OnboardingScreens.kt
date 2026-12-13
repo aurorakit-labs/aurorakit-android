@@ -65,6 +65,8 @@ fun CreateShopScreen(
     var saving by remember { mutableStateOf(false) }
     var showProLimitDialog by remember { mutableStateOf(proLimitReached) }
     var createErrorDialog by remember { mutableStateOf<String?>(null) }
+    var createdShopName by remember { mutableStateOf<String?>(null) }
+    var isCreating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -133,7 +135,11 @@ fun CreateShopScreen(
                 saving = true
                 scope.launch {
                     when (val result = onCreate(name.trim(), useDemo)) {
-                        is DomainResult.Ok -> onCreated()
+                        is DomainResult.Ok -> {
+                            saving = false
+                            // Xác nhận rõ ràng trước khi vào app, không chuyển màn im lặng.
+                            createdShopName = name.trim()
+                        }
                         is DomainResult.Err -> {
                             if (result.error == com.quaytaphoa.app.domain.DomainError.PRO_REQUIRED) {
                                 showProLimitDialog = true
@@ -155,6 +161,25 @@ fun CreateShopScreen(
                 Text("Quay lại")
             }
         }
+    }
+
+    createdShopName?.let { created ->
+        AlertDialog(
+            onDismissRequest = {
+                createdShopName = null
+                onCreated()
+            },
+            title = { Text("Đã tạo cửa hàng") },
+            text = {
+                Text("Cửa hàng “$created” đã sẵn sàng. Thêm sản phẩm ở tab Sản phẩm, hoặc bấm Quét mã bán hàng ở Trang chủ để bán ngay.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    createdShopName = null
+                    onCreated()
+                }) { Text("Bắt đầu bán hàng") }
+            },
+        )
     }
 
     createErrorDialog?.let { message ->

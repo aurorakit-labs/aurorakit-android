@@ -399,6 +399,8 @@ fun BillScreen(
     onPrint: () -> Unit,
     onNewOrder: () -> Unit,
     onViewOrder: () -> Unit,
+    /** Đóng luồng bán, về tab Trang chủ. */
+    onGoHome: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val receipt = remember(order, shop) { ReceiptFactory.fromOrder(order, shop) }
@@ -598,7 +600,13 @@ fun BillScreen(
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) { Text("Chia sẻ phiếu PDF") }
         Spacer(Modifier.height(Space.md))
-        PrimaryButton("Đơn mới", onNewOrder, Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+            PrimaryButton("Đơn mới", onNewOrder, Modifier.weight(1f))
+            OutlinedButton(
+                onClick = onGoHome,
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+            ) { Text("Về trang chủ") }
+        }
         Spacer(Modifier.height(Space.sm))
         TextButton(onClick = onViewOrder, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Xem chi tiết đơn")

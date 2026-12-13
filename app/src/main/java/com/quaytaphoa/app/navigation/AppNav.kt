@@ -56,7 +56,7 @@ object Routes {
     const val CREATE_SHOP = "s02_create_shop"
     const val HOME = "home" // S03 owner / S04 staff
     const val PRODUCTS = "s05_products"
-    const val PRODUCT_EDIT = "s06_product_edit?productId={productId}"
+    const val PRODUCT_EDIT = "s06_product_edit?productId={productId}&barcode={barcode}"
     const val LABELS = "s07_labels"
     const val SCAN = "s08_scan?capture={capture}"
     const val CART = "s09_cart"
@@ -77,7 +77,8 @@ object Routes {
     const val PRINTER_SEARCH = "s22_printer_search"
     const val PRINTER_CONFIG = "s23_printer_config/{profileId}"
 
-    fun productEdit(productId: String?) = "s06_product_edit?productId=${productId ?: ""}"
+    fun productEdit(productId: String?, barcode: String = "") =
+        "s06_product_edit?productId=${productId ?: ""}&barcode=${android.net.Uri.encode(barcode)}"
     fun scan(capture: Boolean = false) = "s08_scan?capture=$capture"
     fun bill(orderId: String) = "s11_bill/$orderId"
     fun orderDetail(orderId: String) = "s13_order/$orderId"
@@ -130,6 +131,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     var selectedDiscoveredShop by remember { mutableStateOf<DiscoveredShop?>(null) }
+    var prefilledInviteCode by remember { mutableStateOf("") }
     var scanCaptureCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var printOutcome by remember { mutableStateOf<PrintOutcome?>(null) }
     var printing by remember { mutableStateOf(false) }
@@ -145,6 +147,12 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
         ordersVm.bind(session.currentShop)
         lanVm.bindDevices(session.currentShop?.id)
         sessionVm.refreshToday()
+        // Vào shop/mở app: quầy nhân viên tự gửi đơn còn chờ về quầy chủ.
+        if (session.role == Role.STAFF) lanVm.scheduleAutoSync()
+    }
+    // App trở lại foreground: thử đồng bộ tiếp các đơn đang chờ.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (session.role == Role.STAFF) lanVm.scheduleAutoSync()
     }
     LaunchedEffect(deepLinkShopId) {
         if (!deepLinkShopId.isNullOrEmpty()) sessionVm.selectShop(deepLinkShopId)
@@ -171,6 +179,22 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
             printOutcome = settingsVm.printOrder(orderId, profile)
             printing = false
         }
+    }
+
+    /** Quét mã ở màn Sản phẩm (chủ quầy): quét vào kho — đã có thì sửa, chưa có thì thêm mới điền sẵn mã. */
+    fun scanToCatalog() {
+        val currentShop = shop ?: return
+        scanCaptureCallback = { code ->
+            scope.launch {
+                val found = container.products.findByBarcode(currentShop.id, code)
+                if (found != null) {
+                    navController.navigate(Routes.productEdit(found.id))
+                } else {
+                    navController.navigate(Routes.productEdit(null, code))
+                }
+            }
+        }
+        navController.navigate(Routes.scan(capture = true))
     }
 
     if (session.loading) {
@@ -226,6 +250,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                                 onLabels = { navController.navigate(Routes.LABELS) },
                                 onSearch = { posVm.search(it) },
                                 searchResults = if (pos.searchQuery.isEmpty()) null else pos.searchResults,
+                                onScan = { scanToCatalog() },
+                                scanContentDescription = "Quét mã để thêm vào kho",
                             )
                         }
                         Box(Modifier.weight(1f)) {
@@ -252,6 +278,7 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                         onSearch = { navigateTab(Routes.PRODUCTS) },
                         onCart = { navController.navigate(Routes.CART) },
                         onMyOrders = { navigateTab(Routes.ORDERS) },
+                        onSyncNow = { lanVm.scheduleAutoSync() },
                     )
                 } else {
                     OwnerHomeScreen(
@@ -284,16 +311,26 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                     onLabels = { navController.navigate(Routes.LABELS) },
                     onSearch = { posVm.search(it) },
                     searchResults = if (pos.searchQuery.isEmpty()) null else pos.searchResults,
+                    onScan = {
+                        // Chủ quầy quét vào kho; nhân viên quét để bán.
+                        if (isStaff) navController.navigate(Routes.scan()) else scanToCatalog()
+                    },
+                    scanContentDescription = if (isStaff) "Quét mã để bán hàng" else "Quét mã để thêm vào kho",
                 )
             }
             composable(
                 Routes.PRODUCT_EDIT,
-                arguments = listOf(navArgument("productId") { type = NavType.StringType; defaultValue = "" }),
+                arguments = listOf(
+                    navArgument("productId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("barcode") { type = NavType.StringType; defaultValue = "" },
+                ),
             ) { entry ->
                 val productId = entry.arguments?.getString("productId")?.ifEmpty { null }
+                val initialBarcode = entry.arguments?.getString("barcode") ?: ""
                 val existing = productList.firstOrNull { it.id == productId }
                 ProductEditScreen(
                     existing = existing,
+                    initialBarcode = initialBarcode,
                     onSave = { name, price, barcode, hidden, description ->
                         if (shop == null) DomainResult.Err(DomainError.SHOP_NOT_FOUND)
                         else productsVm.save(productId, shop.id, name, price, barcode, hidden, description)
@@ -396,6 +433,8 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                                 }
                                 sessionVm.refreshToday()
                                 ordersVm.refresh()
+                                // Bán xong: quầy nhân viên tự gửi đơn này về quầy chủ ngay khi có kết nối.
+                                if (isStaff) lanVm.scheduleAutoSync()
                                 navController.navigate(Routes.bill(order.id)) {
                                     popUpTo(Routes.HOME)
                                 }
@@ -427,6 +466,11 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                             navController.navigate(Routes.scan()) {
                                 popUpTo(Routes.HOME)
                             }
+                        },
+                        onGoHome = {
+                            checkoutVm.reset()
+                            printOutcome = null
+                            navigateTab(Routes.HOME)
                         },
                         onViewOrder = { navController.navigate(Routes.orderDetail(currentOrder.id)) },
                     )
@@ -492,15 +536,29 @@ fun AppRoot(container: AppContainer, deepLinkShopId: String?) {
                     onStopDiscovery = { lanVm.stopDiscovery() },
                     onSelect = { discovered ->
                         selectedDiscoveredShop = discovered
+                        prefilledInviteCode = ""
                         navController.navigate(Routes.JOIN_SHOP)
                     },
-                    onManualJoin = { navController.navigate(Routes.JOIN_SHOP) },
+                    onManualJoin = {
+                        prefilledInviteCode = ""
+                        navController.navigate(Routes.JOIN_SHOP)
+                    },
+                    onScanQr = { callback ->
+                        scanCaptureCallback = callback
+                        navController.navigate(Routes.scan(capture = true))
+                    },
+                    onJoinWithCode = { discovered, code ->
+                        selectedDiscoveredShop = discovered
+                        prefilledInviteCode = code
+                        navController.navigate(Routes.JOIN_SHOP)
+                    },
                 )
             }
             composable(Routes.JOIN_SHOP) {
                 JoinShopScreen(
                     shop = selectedDiscoveredShop,
                     clientState = clientState,
+                    prefilledCode = prefilledInviteCode,
                     onPair = { code ->
                         val target = selectedDiscoveredShop
                             ?: return@JoinShopScreen Result.failure(IllegalStateException("Chưa chọn cửa hàng trên mạng"))
