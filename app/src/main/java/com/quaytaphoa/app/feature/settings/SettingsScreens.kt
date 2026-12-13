@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,10 +34,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** S20 — Cài đặt / Backup (settings home with links to S18/S19/S21/S17). */
-@Composable
 /** URL chính sách bảo mật công khai (khai trong Play Console và liên kết từ trong app). */
 const val PRIVACY_POLICY_URL = "https://tuanldhe160710.github.io/quay-tap-hoa-privacy/"
 
+@Composable
 fun SettingsScreen(
     shop: Shop?,
     role: Role,
@@ -1088,8 +1089,8 @@ private fun BankPickerDialog(
                         Row(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 52.dp)
-                                .androidx.compose.foundation.clickable { onSelectBank(bank) }
-                                .padding(vertical = Space.xs),
+                                .clickable { onSelectBank(bank) }
+                            .padding(horizontal = Space.md, vertical = Space.xs)
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -1100,7 +1101,7 @@ private fun BankPickerDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (bank.bin == selectedBin) {
+                                if (bank.bin == selectedBin) {
                                 Icon(Icons.Filled.CheckCircle, contentDescription = "Đang chọn", tint = MaterialTheme.colorScheme.primary)
                             }
                             TextButton(onClick = { onSelectBank(bank) }) { Text("Chọn") }
