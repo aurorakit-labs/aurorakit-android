@@ -28,41 +28,11 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
 
-      - name: Clear Gradle transforms and build cache
-        run: |
-          rm -rf ~/.gradle/caches/8.11.1/transforms ~/.gradle/caches/build-cache-1
-          echo "transforms/build-cache cleared"
-
       - name: Bootstrap Gradle wrapper if needed
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-
-      - name: Diagnose compose runtime resolution
-        run: |
-          set +e
-          cat > /tmp/kcp.init.gradle <<'EOF'
-          allprojects { tasks.matching { it.name == "compileDebugKotlin" }.configureEach { doFirst { println "KOTLIN_CP_START"; libraries.files.each { println it }; println "KOTLIN_CP_END" } } }
-          EOF
-          ./gradlew -I /tmp/kcp.init.gradle :app:compileDebugKotlin > /tmp/compile.txt 2>&1; echo "compile exit=$?"
-          sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -iE "stdlib|runtime-release|ui-release|foundation|material3" | head -40
-          echo "--- kotlin cp total ---"; sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | wc -l
-          APIJAR=$(sed -n '/KOTLIN_CP_START/,/KOTLIN_CP_END/p' /tmp/compile.txt | grep -E "transformed/runtime-release-api\.jar" | head -1)
-          echo "APIJAR=$APIJAR"
-          unzip -l "$APIJAR" | grep -i "Composable" | head -5
-          mkdir -p /tmp/apijar && cd /tmp/apijar && unzip -o -q "$APIJAR" "androidx/compose/runtime/Composable.class" && ls -l androidx/compose/runtime/Composable.class && strings androidx/compose/runtime/Composable.class | head -30
-          cd "$GITHUB_WORKSPACE"
-          KC=$(find ~/.gradle/caches/modules-2 -name "kotlin-compiler-embeddable-*.jar" | head -1); echo "KC=$KC"
-          printf 'import androidx.compose.runtime.Composable\n@Composable fun T() {}\n' > /tmp/Test.kt
-          STDLIB=$(find ~/.gradle/caches/modules-2 -name "kotlin-stdlib-2.1.21.jar" | head -1)
-          COR=$(find ~/.gradle/caches/modules-2 -name "kotlinx-coroutines-core-jvm-*.jar" | head -1)
-          TROVE=$(find ~/.gradle/caches/modules-2 -name "trove4j-*.jar" | head -1)
-          echo "STDLIB=$STDLIB COR=$COR TROVE=$TROVE"
-          java -cp "$KC:$STDLIB:$COR:$TROVE" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -cp "$APIJAR:$STDLIB" -d /tmp/testout /tmp/Test.kt 2>&1 | head -20; echo "standalone exit=$?"
-          echo "--- unique unresolved ---"; grep -oE "Unresolved reference '[^']+'" /tmp/compile.txt | sort | uniq -c | sort -rn | head -20
-          grep -E "^e: |FAILURE|What went wrong" -A2 /tmp/compile.txt | head -20
-          true
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
