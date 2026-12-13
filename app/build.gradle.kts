@@ -8,9 +8,7 @@ plugins {
 android {
     namespace = "com.quaytaphoa.app"
     compileSdk = 36
-    compileSdkMinor = 1
-    buildToolsVersion = "36.0.0"
-
+    buildToolsVersion = "35.0.0"
     defaultConfig {
         applicationId = "com.quaytaphoa.app"
         minSdk = 29
@@ -54,7 +52,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.runtime)
-    implementation(libs.androidx.compose.runtime.android)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
