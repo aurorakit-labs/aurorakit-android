@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,6 +64,9 @@ fun ProductListScreen(
     onLabels: () -> Unit,
     onSearch: (String) -> Unit,
     searchResults: List<Product>?,
+    /** Quét mã từ màn Sản phẩm: chủ quầy quét vào kho (thêm/sửa), nhân viên quét để bán. */
+    onScan: () -> Unit = {},
+    scanContentDescription: String = "Quét mã vạch",
 ) {
     var query by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
@@ -80,6 +84,10 @@ fun ProductListScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                OutlinedButton(onClick = onScan, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = scanContentDescription)
+                }
+                Spacer(Modifier.width(Space.sm))
                 OutlinedButton(onClick = onLabels, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Filled.Label, contentDescription = null)
                     Spacer(Modifier.width(Space.xs))
@@ -108,11 +116,10 @@ fun ProductListScreen(
             }
         }
         if (visible.isEmpty()) {
+            // Chỉ một nút Thêm ở thanh tiêu đề; trạng thái trống không lặp lại nút.
             EmptyState(
                 title = "Chưa có sản phẩm",
-                message = "Thêm sản phẩm đầu tiên để bắt đầu bán hàng.",
-                actionText = "Thêm sản phẩm",
-                onAction = onAdd,
+                message = "Bấm Thêm ở trên để tạo sản phẩm đầu tiên, hoặc quét mã vạch để thêm nhanh vào kho.",
             )
         } else {
             LazyColumn(
@@ -172,13 +179,15 @@ fun ProductEditScreen(
     onSave: suspend (name: String, priceVnd: Long, barcode: String?, isHidden: Boolean, productDescription: String?) -> DomainResult<Product>,
     onSaved: () -> Unit,
     onScanBarcode: ((String) -> Unit) -> Unit,
+    /** Mã vạch điền sẵn khi quét từ màn Sản phẩm để thêm sản phẩm mới vào kho. */
+    initialBarcode: String = "",
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var description by remember { mutableStateOf(existing?.productDescription ?: "") }
     var priceText by remember { mutableStateOf(existing?.priceVnd?.let { com.quaytaphoa.app.domain.Money.groupedInput(it.toString()) } ?: "") }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    var barcode by remember { mutableStateOf(existing?.primaryBarcode ?: "") }
+    var barcode by remember(existing?.id, initialBarcode) { mutableStateOf(existing?.primaryBarcode ?: initialBarcode) }
     var isHidden by remember { mutableStateOf(existing?.isHidden ?: false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var priceError by remember { mutableStateOf<String?>(null) }

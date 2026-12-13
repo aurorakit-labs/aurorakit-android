@@ -383,8 +383,11 @@ fun PrinterListScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Máy in của tôi", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Filled.Add, contentDescription = "Thêm máy in")
+            // Khi chưa có máy in, nút duy nhất nằm ở trạng thái trống bên dưới — không lặp thêm nút ở tiêu đề.
+            if (profiles.isNotEmpty()) {
+                IconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.Add, contentDescription = "Thêm máy in")
+                }
             }
         }
         Spacer(Modifier.height(Space.md))
@@ -464,6 +467,7 @@ fun PrinterSearchScreen(
         hasPermission = results.values.all { it }
         if (hasPermission) onRefresh()
     }
+    var showOtherDevices by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().dismissKeyboardOnTap().verticalScroll(rememberScrollState()).padding(Space.lg),
@@ -513,6 +517,25 @@ fun PrinterSearchScreen(
             Text("Máy in đã ghép nối trên điện thoại này", style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(Space.md))
+        val likelyPrinters = bonded.filter { it.likelyPrinter }
+        val otherDevices = bonded.filter { !it.likelyPrinter }
+        val printerCard: @Composable (DiscoveredPrinter) -> Unit = { printer ->
+            Card(
+                onClick = { onSelect(printer) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(Modifier.padding(Space.lg)) {
+                    Text(printer.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${transportLabel(printer.transport)} · ${printer.address}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         if (bonded.isEmpty()) {
             EmptyState(
                 title = "Chưa thấy máy in đã ghép",
@@ -521,22 +544,40 @@ fun PrinterSearchScreen(
                 onAction = onRefresh,
             )
         } else {
-            bonded.forEach { printer ->
-                Card(
-                    onClick = { onSelect(printer) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(Modifier.padding(Space.lg)) {
-                        Text(printer.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "${transportLabel(printer.transport)} · ${printer.address}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (likelyPrinters.isEmpty()) {
+                Text(
+                    "Chưa thấy thiết bị nào giống máy in trong các thiết bị đã ghép. Nếu máy in của bạn có tên lạ, bật \"Hiện thiết bị Bluetooth khác\" bên dưới để tìm trong mọi thiết bị đã ghép.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(Space.sm))
+            }
+            likelyPrinters.forEach { printer -> printerCard(printer) }
+            Spacer(Modifier.height(Space.md))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hiện thiết bị Bluetooth khác", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "MacBook, tai nghe, điện thoại… chỉ hiện khi bật. Chỉ chọn khi bạn chắc chắn đó là máy in.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                Switch(
+                    checked = showOtherDevices,
+                    onCheckedChange = { showOtherDevices = it },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+            if (showOtherDevices) {
+                if (otherDevices.isEmpty()) {
+                    Text(
+                        "Không có thiết bị Bluetooth nào khác đã ghép.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                otherDevices.forEach { printer -> printerCard(printer) }
             }
             Spacer(Modifier.height(Space.md))
             OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -949,6 +990,83 @@ fun ShopProfileScreen(
     }
 }
 
+/** Danh sách chọn ngân hàng nhận VietQR: tìm theo tên/mã BIN, kèm mục ngân hàng khác. */
+@Composable
+private fun BankPickerDialog(
+    selectedBin: String?,
+    onSelectBank: (BankInfo) -> Unit,
+    onSelectCustom: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) VietQRBanks.common
+        else VietQRBanks.common.filter {
+            it.shortName.lowercase().contains(q) || it.fullName.lowercase().contains(q) || it.bin.contains(q)
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.padding(Space.lg)) {
+                Text("Chọn ngân hàng", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(Space.md))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Tìm ngân hàng") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                )
+                Spacer(Modifier.height(Space.sm))
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                ) {
+                    items(filtered.size) { index ->
+                        val bank = filtered[index]
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .androidx.compose.foundation.clickable { onSelectBank(bank) }
+                                .padding(vertical = Space.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(bank.shortName, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "${bank.fullName} · BIN ${bank.bin}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (bank.bin == selectedBin) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Đang chọn", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            TextButton(onClick = { onSelectBank(bank) }) { Text("Chọn") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(Space.sm))
+                OutlinedButton(onClick = onSelectCustom, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text("Ngân hàng khác (nhập mã BIN)")
+                }
+                Spacer(Modifier.height(Space.xs))
+                Text(
+                    "Mã BIN là mã 6 chữ số định danh ngân hàng trong hệ thống VietQR. Ngân hàng trong danh sách đã có sẵn mã BIN, bạn không cần nhập.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(Space.sm))
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Đóng") }
+            }
+        }
+    }
+}
+
 /** Cấu hình tài khoản nhận VietQR offline. Chỉ chủ quầy sửa; nhân viên xem bản đồng bộ. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -963,8 +1081,11 @@ fun PaymentAccountScreen(
     var selectedBin by remember(shop.id, initial?.bankBin) {
         mutableStateOf(initial?.bankBin?.takeIf { VietQRBanks.bank(it) != null } ?: VietQRBanks.common.first().bin)
     }
-    var bankName by remember(shop.id, initial?.bankName) {
-        mutableStateOf(initial?.bankName ?: VietQRBanks.common.first().name)
+    var useCustomBank by remember(shop.id, initial?.bankBin) {
+        mutableStateOf(initial != null && VietQRBanks.bank(initial.bankBin) == null)
+    }
+    var customBankName by remember(shop.id, initial?.bankName) {
+        mutableStateOf(if (initial != null && VietQRBanks.bank(initial.bankBin) == null) initial.bankName else "")
     }
     var customBin by remember(shop.id, initial?.bankBin) {
         mutableStateOf(initial?.bankBin?.takeIf { VietQRBanks.bank(it) == null } ?: "")
@@ -972,15 +1093,16 @@ fun PaymentAccountScreen(
     var accountNumber by remember(shop.id, initial?.accountNumber) { mutableStateOf(initial?.accountNumber ?: "") }
     var accountName by remember(shop.id, initial?.accountName) { mutableStateOf(initial?.accountName ?: "") }
     var enabled by remember(shop.id, initial?.enabled) { mutableStateOf(initial?.enabled ?: true) }
-    var bankMenuOpen by remember { mutableStateOf(false) }
+    var showBankPicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val readOnly = role == Role.STAFF
-    val effectiveBin = customBin.trim().ifEmpty { selectedBin }
+    val effectiveBin = if (useCustomBank) customBin.trim() else selectedBin
+    val effectiveBankName = if (useCustomBank) customBankName.trim() else (VietQRBanks.bank(selectedBin)?.name ?: "")
 
-    val previewConfig = remember(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled) {
-        val config = PaymentAccountConfig(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled).normalized
+    val previewConfig = remember(shop.id, effectiveBin, effectiveBankName, accountNumber, accountName, enabled) {
+        val config = PaymentAccountConfig(shop.id, effectiveBin, effectiveBankName, accountNumber, accountName, enabled).normalized
         if (config.validate() == null) config else null
     }
 
@@ -996,46 +1118,48 @@ fun PaymentAccountScreen(
         )
         Spacer(Modifier.height(Space.lg))
 
-        ExposedDropdownMenuBox(expanded = bankMenuOpen, onExpandedChange = { if (!readOnly) bankMenuOpen = it }) {
-            OutlinedTextField(
-                value = VietQRBanks.bank(selectedBin)?.name ?: bankName,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Ngân hàng") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankMenuOpen) },
-                modifier = Modifier.menuAnchor().fillMaxWidth(),
-                enabled = !readOnly,
-            )
-            ExposedDropdownMenu(expanded = bankMenuOpen, onDismissRequest = { bankMenuOpen = false }) {
-                VietQRBanks.common.forEach { bank ->
-                    DropdownMenuItem(
-                        text = { Text(bank.name) },
-                        onClick = {
-                            selectedBin = bank.bin
-                            bankName = bank.name
-                            customBin = ""
-                            bankMenuOpen = false
-                            saved = false
-                        },
+        OutlinedButton(
+            onClick = { showBankPicker = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            enabled = !readOnly,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Ngân hàng", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (useCustomBank) customBankName.ifEmpty { "Ngân hàng khác (nhập mã BIN)" } else effectiveBankName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (effectiveBin.isNotEmpty()) {
+                    Text(
+                        "Mã BIN $effectiveBin",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+            Text("Đổi ngân hàng", style = MaterialTheme.typography.labelLarge)
         }
-        Spacer(Modifier.height(Space.md))
-        OutlinedTextField(
-            value = bankName, onValueChange = { bankName = it; saved = false },
-            label = { Text("Tên ngân hàng") }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, enabled = !readOnly,
-        )
-        Spacer(Modifier.height(Space.md))
-        OutlinedTextField(
-            value = customBin, onValueChange = { customBin = it.filter { ch -> ch.isDigit() }; saved = false },
-            label = { Text("Mã BIN tùy chỉnh (nếu ngân hàng chưa có trong danh sách)") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !readOnly,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-            ),
-        )
+        if (useCustomBank) {
+            Spacer(Modifier.height(Space.md))
+            OutlinedTextField(
+                value = customBankName, onValueChange = { customBankName = it; saved = false },
+                label = { Text("Tên ngân hàng") }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, enabled = !readOnly,
+            )
+            Spacer(Modifier.height(Space.md))
+            OutlinedTextField(
+                value = customBin, onValueChange = { customBin = it.filter { ch -> ch.isDigit() }.take(6); saved = false },
+                label = { Text("Mã BIN (6 chữ số)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !readOnly,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                ),
+                supportingText = {
+                    Text("Mã BIN là mã 6 chữ số định danh ngân hàng trong hệ thống VietQR/NAPAS, app dùng mã này để tạo QR đúng ngân hàng nhận. Chỉ nhập khi ngân hàng không có trong danh sách — tra mã BIN trên trang NAPAS hoặc hỏi ngân hàng.")
+                },
+            )
+        }
         Spacer(Modifier.height(Space.md))
         OutlinedTextField(
             value = accountNumber, onValueChange = { accountNumber = it; saved = false },
@@ -1097,7 +1221,7 @@ fun PaymentAccountScreen(
             text = "Lưu tài khoản VietQR",
             onClick = {
                 scope.launch {
-                    val config = PaymentAccountConfig(shop.id, effectiveBin, bankName, accountNumber, accountName, enabled)
+                    val config = PaymentAccountConfig(shop.id, effectiveBin, effectiveBankName, accountNumber, accountName, enabled)
                     when (val result = onSave(config)) {
                         is DomainResult.Ok -> { saved = true; error = null }
                         is DomainResult.Err -> error = result.error.messageVi
@@ -1124,5 +1248,23 @@ fun PaymentAccountScreen(
         }
         Spacer(Modifier.height(Space.md))
         TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Quay lại") }
+    }
+
+    if (showBankPicker) {
+        BankPickerDialog(
+            selectedBin = if (useCustomBank) null else selectedBin,
+            onSelectBank = { bank ->
+                useCustomBank = false
+                selectedBin = bank.bin
+                saved = false
+                showBankPicker = false
+            },
+            onSelectCustom = {
+                useCustomBank = true
+                saved = false
+                showBankPicker = false
+            },
+            onDismiss = { showBankPicker = false },
+        )
     }
 }
