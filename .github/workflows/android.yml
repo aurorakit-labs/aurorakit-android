@@ -36,14 +36,13 @@ jobs:
 
       - name: Diagnose compose runtime resolution
         run: |
-          ./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency androidx.appcompat:appcompat || true
-          cat gradle.properties
-          AAR=$(find ~/.gradle/caches/modules-2 -name "runtime-android-*.aar" | head -1); echo "RUNTIME_AAR=$AAR"; unzip -l "$AAR" | head -20
-          mkdir -p /tmp/rtcheck && cd /tmp/rtcheck && unzip -o -q "$AAR" classes.jar && unzip -l classes.jar | grep -i "Composable" | head -20; echo "---annotation artifact---"; find ~/.gradle/caches/modules-2 -iname "*runtime-annotation*" | head -5
           cat > /tmp/cp.init.gradle <<'EOF'
           allprojects { tasks.register("printCompileClasspath") { doLast { println configurations.debugCompileClasspath.files.join("\n") } } }
           EOF
-          ./gradlew -I /tmp/cp.init.gradle :app:printCompileClasspath | grep -iE "runtime|appcompat" | head -30
+          ./gradlew -I /tmp/cp.init.gradle :app:printCompileClasspath > /tmp/cp.txt 2>&1; grep -iE "runtime|appcompat" /tmp/cp.txt | head -30
+          AAR=$(grep "runtime-android" /tmp/cp.txt | head -1); echo "RUNTIME_AAR=$AAR"; unzip -p "$AAR" classes.jar > /tmp/rt.jar; unzip -l /tmp/rt.jar | grep -i "Composable" | head -20; echo "--- transforms ---"; find ~/.gradle/caches -path "*transformed/runtime-android*" -name "classes.jar" 2>/dev/null | head -3
+          TJ=$(find ~/.gradle/caches -path "*transformed/runtime-android*" -name "classes.jar" 2>/dev/null | head -1); echo "TRANSFORM_JAR=$TJ"; unzip -l "$TJ" 2>/dev/null | grep -i "Composable" | head -20
+          echo "--- sdkmanager platforms ---"; "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -E "platforms;android-36" | head -10
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
